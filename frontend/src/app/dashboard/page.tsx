@@ -9,7 +9,6 @@ import ChaosControlBar from "@/components/ChaosControlBar";
 import EconomicsRevenueStrip from "@/components/EconomicsRevenueStrip";
 import StakeholderCards from "@/components/StakeholderCards";
 import AgentReasoningTerminal from "@/components/AgentReasoningTerminal";
-import VoiceCommandBar from "@/components/VoiceCommandBar";
 import ToastBanner, { ToastState } from "@/components/ToastBanner";
 
 export default function DashboardPage() {
@@ -39,10 +38,7 @@ export default function DashboardPage() {
           <AgentReasoningTerminal logs={realtime.logs} />
         </div>
         <EconomicsRevenueStrip metrics={realtime.societyMetrics} />
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
-          <StakeholderCards houses={realtime.houses} trade={realtime.activeTrade} />
-          <VoiceCommandBar notify={notify} />
-        </div>
+        <StakeholderCards houses={realtime.houses} trade={realtime.activeTrade} />
       </main>
       <ToastBanner toast={toast} onClose={() => setToast(null)} />
     </div>
