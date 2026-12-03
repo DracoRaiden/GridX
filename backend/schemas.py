@@ -1,0 +1,199 @@
+"""Pydantic v2 schemas and unit economics constants matching CONTRACT.md."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Literal, Optional
+from pydantic import BaseModel, ConfigDict, Field
+
+# 2026 Private Society Unit Economics (Exact Constants)
+WAPDA_TARIFF_PKR: float = 65.0
+SOLAR_EXPORT_PKR: float = 11.0
+P2P_CLEARING_PKR: float = 40.0
+SELLER_NET_PKR: float = 30.5
+SOCIETY_FEE_PKR: float = 8.0
+PLATFORM_FEE_PKR: float = 1.5
+TRANSFORMER_CAP_PCT: float = 80.0
+
+GridStatus = Literal["NORMAL", "WARNING", "CRITICAL", "THROTTLED", "ISOLATED"]
+ActiveScenario = Literal["NONE", "CLOUD_DROP", "PEAK_SPIKE", "KUNDA_THEFT", "MASJID_MODE"]
+ScenarioType = Literal["CLOUD_DROP", "PEAK_SPIKE", "KUNDA_THEFT", "MASJID_MODE", "CLEAR"]
+
+
+class KundaAlert(BaseModel):
+    detected: bool = False
+    leak_kw: float = 0.0
+    isolated_node: Optional[str] = None
+    explanation: str = ""
+
+
+class GridState(BaseModel):
+    sim_time: str = "06:00"
+    step_index: int = 0
+    wapda_tariff_pkr: float = WAPDA_TARIFF_PKR
+    solar_export_pkr: float = SOLAR_EXPORT_PKR
+    p2p_clearing_pkr: float = P2P_CLEARING_PKR
+    transformer_load_pct: float = 35.0
+    transformer_cap_pct: float = TRANSFORMER_CAP_PCT
+    status: GridStatus = "NORMAL"
+    active_scenario: ActiveScenario = "NONE"
+    kunda_alert: KundaAlert = Field(default_factory=KundaAlert)
+
+
+class ProsumerHouseState(BaseModel):
+    name: str = "House 14-A (Solar Villa)"
+    role: Literal["PROSUMER"] = "PROSUMER"
+    solar_kw: float = 0.0
+    load_kw: float = 0.8
+    battery_pct: float = 50.0
+    min_battery_guardrail: float = 30.0
+    wallet_pkr: float = 1000.0
+    wapda_baseline_pkr: float = 1000.0
+    masjid_donation_kwh: float = 0.0
+
+
+class ConsumerHouseState(BaseModel):
+    name: str = "Plaza Shop 4-B (Workshop)"
+    role: Literal["CONSUMER"] = "CONSUMER"
+    solar_kw: float = 0.0
+    load_kw: float = 1.5
+    battery_pct: float = 20.0
+    max_buy_price_pkr: float = 45.0
+    wallet_pkr: float = 5000.0
+    saved_vs_grid_pkr: float = 0.0
+
+
+class MasjidState(BaseModel):
+    name: str = "Sector C Jamia Masjid"
+    total_donated_kwh: float = 0.0
+
+
+class HousesState(BaseModel):
+    house_a: ProsumerHouseState = Field(default_factory=ProsumerHouseState)
+    house_b: ConsumerHouseState = Field(default_factory=ConsumerHouseState)
+    masjid: MasjidState = Field(default_factory=MasjidState)
+
+
+class SocietyMetrics(BaseModel):
+    total_kwh_traded: float = 0.0
+    society_transit_revenue_pkr: float = 0.0
+    echogrid_platform_fee_pkr: float = 0.0
+    co2_saved_kg: float = 0.0
+
+
+class ActiveTrade(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    from_node: str = Field(default="house_a", alias="from")
+    to: str = "house_b"
+    kwh: float = 0.0
+    clearing_price_pkr: float = P2P_CLEARING_PKR
+    seller_net_pkr: float = SELLER_NET_PKR
+    society_fee_pkr: float = SOCIETY_FEE_PKR
+    platform_fee_pkr: float = PLATFORM_FEE_PKR
+    approved_by_guardian: bool = True
+    timestamp: str = "06:00"
+
+
+class AgentLog(BaseModel):
+    time: str
+    agent: str
+    action: str
+    message: str
+
+
+class FirebaseRootState(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    grid: GridState = Field(default_factory=GridState)
+    houses: HousesState = Field(default_factory=HousesState)
+    society_metrics: SocietyMetrics = Field(default_factory=SocietyMetrics)
+    active_trade: ActiveTrade = Field(default_factory=ActiveTrade)
+    logs: Dict[str, AgentLog] = Field(default_factory=dict)
+
+
+def build_initial_firebase_state() -> FirebaseRootState:
+    """Return the clean 06:00 baseline matching CONTRACT.md."""
+    return FirebaseRootState(
+        grid=GridState(),
+        houses=HousesState(),
+        society_metrics=SocietyMetrics(),
+        active_trade=ActiveTrade(),
+        logs={
+            "sample_id": AgentLog(
+                time="06:00",
+                agent="GRID_GUARDIAN",
+                action="INIT",
+                message="Society microgrid initialized.",
+            )
+        },
+    )
+
+
+# --- API Request / Response Models ---
+
+
+class HealthResponse(BaseModel):
+    status: str = "ok"
+    service: str = "echogrid-api"
+
+
+class SimResetRequest(BaseModel):
+    pass
+
+
+class SimResetResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    status: str = "reset"
+    sim_time: str = "06:00"
+    state: FirebaseRootState
+
+
+class SimTickRequest(BaseModel):
+    step_delta: int = Field(default=1, ge=1, le=48)
+
+
+class SimTickResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    status: str = "ok"
+    sim_time: str
+    step_index: int
+    active_trade: ActiveTrade
+    logs_added: List[AgentLog]
+
+
+class ScenarioRequest(BaseModel):
+    type: ScenarioType
+
+
+class ScenarioResponse(BaseModel):
+    status: str = "ok"
+    active_scenario: str
+    message: str
+
+
+class RecommendedGuardrails(BaseModel):
+    min_battery_guardrail: float
+    max_buy_price_pkr: float
+
+
+class BillAuditResponse(BaseModel):
+    utility_provider: str
+    billing_month: str
+    peak_units_kwh: float
+    off_peak_units_kwh: float
+    exported_solar_kwh: float
+    total_bill_pkr: float
+    effective_tariff_pkr: float
+    net_billing_loss_pkr: float
+    estimated_echogrid_monthly_savings_pkr: float
+    recommended_guardrails: RecommendedGuardrails
+    summary: str
+
+
+class VoiceCommandResponse(BaseModel):
+    transcript: str
+    action_taken: str
+    reply: str
+    updated_guardrails: Dict[str, Any]

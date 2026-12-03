@@ -1,0 +1,210 @@
+# Echo-Grid Monorepo Contract (Single Source of Truth)
+
+This document is the binding integration contract between the **Backend (`backend/`)** and **Frontend (`frontend/`)** for **Echo-Grid**.
+
+---
+
+## 1. Ownership & Branching Rules
+
+- **Developer A (`backend/`):** Works exclusively inside `backend/` on branch `feat/backend`.
+- **Developer B (`frontend/`):** Works exclusively inside `frontend/` on branch `feat/frontend`.
+- **Contract Change Policy:** Never modify files in the other developer's folder without updating `CONTRACT.md` first and syncing both sides.
+
+---
+
+## 2. 2026 Private Society Unit Economics (Exact Constants)
+
+- **Power & Load Units:** All power and load values MUST be stored strictly in **kW** (never Watts).
+- **Grid Peak Tariff (`wapda_tariff_pkr`):** `65.0` PKR/kWh
+- **Net-Billing Solar Export Rate (`solar_export_pkr`):** `11.0` PKR/kWh
+- **P2P Clearing Price (`p2p_clearing_pkr`):** `40.0` PKR/kWh
+- **Exact P2P Clearing Split (`30.5 + 8.0 + 1.5 = 40.0`):**
+  - `30.5` PKR/kWh — Seller Net (`seller_net_pkr`)
+  - `8.0` PKR/kWh — Private Society Transit Fee (`society_fee_pkr`)
+  - `1.5` PKR/kWh — Echo-Grid Platform Fee (`platform_fee_pkr`)
+- **Society Transformer Thermal Cap (`transformer_cap_pct`):** `80.0%`
+
+---
+
+## 3. Frozen Firebase Realtime Database Schema
+
+**Data Flow:** Backend Writes -> Frontend Subscribes via `onValue`.
+
+### Enum / Status Values
+- `grid.status`: `"NORMAL" | "WARNING" | "CRITICAL" | "THROTTLED" | "ISOLATED"`
+- `grid.active_scenario`: `"NONE" | "CLOUD_DROP" | "PEAK_SPIKE" | "KUNDA_THEFT" | "MASJID_MODE"`
+
+### Root JSON Structure
+```json
+{
+  "grid": {
+    "sim_time": "06:00",
+    "step_index": 0,
+    "wapda_tariff_pkr": 65.0,
+    "solar_export_pkr": 11.0,
+    "p2p_clearing_pkr": 40.0,
+    "transformer_load_pct": 35.0,
+    "transformer_cap_pct": 80.0,
+    "status": "NORMAL",
+    "active_scenario": "NONE",
+    "kunda_alert": {
+      "detected": false,
+      "leak_kw": 0.0,
+      "isolated_node": null,
+      "explanation": ""
+    }
+  },
+  "houses": {
+    "house_a": {
+      "name": "House 14-A (Solar Villa)",
+      "role": "PROSUMER",
+      "solar_kw": 0.0,
+      "load_kw": 0.8,
+      "battery_pct": 50.0,
+      "min_battery_guardrail": 30.0,
+      "wallet_pkr": 1000.0,
+      "wapda_baseline_pkr": 1000.0,
+      "masjid_donation_kwh": 0.0
+    },
+    "house_b": {
+      "name": "Plaza Shop 4-B (Workshop)",
+      "role": "CONSUMER",
+      "solar_kw": 0.0,
+      "load_kw": 1.5,
+      "battery_pct": 20.0,
+      "max_buy_price_pkr": 45.0,
+      "wallet_pkr": 5000.0,
+      "saved_vs_grid_pkr": 0.0
+    },
+    "masjid": {
+      "name": "Sector C Jamia Masjid",
+      "total_donated_kwh": 0.0
+    }
+  },
+  "society_metrics": {
+    "total_kwh_traded": 0.0,
+    "society_transit_revenue_pkr": 0.0,
+    "echogrid_platform_fee_pkr": 0.0,
+    "co2_saved_kg": 0.0
+  },
+  "active_trade": {
+    "from": "house_a",
+    "to": "house_b",
+    "kwh": 0.0,
+    "clearing_price_pkr": 40.0,
+    "seller_net_pkr": 30.5,
+    "society_fee_pkr": 8.0,
+    "platform_fee_pkr": 1.5,
+    "approved_by_guardian": true,
+    "timestamp": "06:00"
+  },
+  "logs": {
+    "sample_id": {
+      "time": "06:00",
+      "agent": "GRID_GUARDIAN",
+      "action": "INIT",
+      "message": "Society microgrid initialized."
+    }
+  }
+}
+```
+
+---
+
+## 4. Frozen FastAPI Endpoint Contract
+
+Base URL (local): `http://localhost:8000`
+
+### `GET /health`
+- **Response (`200 OK`):**
+  ```json
+  { "status": "ok", "service": "echogrid-api" }
+  ```
+
+### `POST /api/sim/reset`
+- **Request Body:** `{}`
+- **Behavior:** Resets Firebase RTDB to the clean `06:00` baseline.
+- **Response (`200 OK`):**
+  ```json
+  {
+    "status": "reset",
+    "sim_time": "06:00",
+    "state": { "...": "FirebaseRootState" }
+  }
+  ```
+
+### `POST /api/sim/tick`
+- **Request Body:**
+  ```json
+  { "step_delta": 1 }
+  ```
+- **Behavior:** Advances simulation by `30` minutes per step, runs `ProsumerAgent`, `ConsumerAgent`, and `GridGuardianAgent`, and writes updated state and logs to Firebase RTDB.
+- **Response (`200 OK`):**
+  ```json
+  {
+    "status": "ok",
+    "sim_time": "06:30",
+    "step_index": 1,
+    "active_trade": { "...": "ActiveTrade" },
+    "logs_added": [ { "time": "06:30", "agent": "GRID_GUARDIAN", "action": "TICK", "message": "..." } ]
+  }
+  ```
+
+### `POST /api/sim/scenario`
+- **Request Body:**
+  ```json
+  { "type": "CLOUD_DROP | PEAK_SPIKE | KUNDA_THEFT | MASJID_MODE | CLEAR" }
+  ```
+- **Behavior:** Injects a live event and triggers immediate agent response in Firebase RTDB.
+- **Response (`200 OK`):**
+  ```json
+  {
+    "status": "ok",
+    "active_scenario": "PEAK_SPIKE",
+    "message": "Scenario injected."
+  }
+  ```
+
+### `POST /api/agent/bill-scan`
+- **Request (`multipart/form-data`):**
+  - Optional `file`: uploaded electricity bill image
+  - Optional `sample_id`: `"pesco_1"` | `"lesco_1"`
+  *(At least one of `file` or `sample_id` must be provided.)*
+- **Behavior:** Uses Gemini Vision to audit the Pakistani electricity bill under 2026 net-billing rules, updates agent guardrails in Firebase, and returns structured audit JSON.
+- **Response (`200 OK`):**
+  ```json
+  {
+    "utility_provider": "PESCO",
+    "billing_month": "2026-06",
+    "peak_units_kwh": 320.0,
+    "off_peak_units_kwh": 410.0,
+    "exported_solar_kwh": 280.0,
+    "total_bill_pkr": 36500.0,
+    "effective_tariff_pkr": 50.0,
+    "net_billing_loss_pkr": 8120.0,
+    "estimated_echogrid_monthly_savings_pkr": 11400.0,
+    "recommended_guardrails": {
+      "min_battery_guardrail": 35.0,
+      "max_buy_price_pkr": 42.0
+    },
+    "summary": "Structured audit explanation."
+  }
+  ```
+
+### `POST /api/agent/voice-command`
+- **Request (`multipart/form-data`):**
+  - Optional `audio`: audio file (Urdu / Roman Urdu / English)
+  - Optional `text`: text command string
+  *(At least one of `audio` or `text` must be provided.)*
+- **Behavior:** Uses Gemini native audio/text tool-calling to parse Urdu/Roman Urdu/English commands and updates Firebase guardrails.
+- **Response (`200 OK`):**
+  ```json
+  {
+    "transcript": "Battery 40 percent se neeche mat bechna",
+    "action_taken": "SET_MIN_BATTERY_GUARDRAIL",
+    "reply": "Min battery guardrail updated to 40.0% for House 14-A.",
+    "updated_guardrails": {
+      "min_battery_guardrail": 40.0
+    }
+  }
+  ```

@@ -1,0 +1,175 @@
+export const UNIT_ECONOMICS = {
+  WAPDA_TARIFF_PKR: 65.0,
+  SOLAR_EXPORT_PKR: 11.0,
+  P2P_CLEARING_PKR: 40.0,
+  SELLER_NET_PKR: 30.5,
+  SOCIETY_FEE_PKR: 8.0,
+  PLATFORM_FEE_PKR: 1.5,
+  TRANSFORMER_CAP_PCT: 80.0,
+} as const;
+
+export type GridStatus =
+  | "NORMAL"
+  | "WARNING"
+  | "CRITICAL"
+  | "THROTTLED"
+  | "ISOLATED";
+
+export type ActiveScenario =
+  | "NONE"
+  | "CLOUD_DROP"
+  | "PEAK_SPIKE"
+  | "KUNDA_THEFT"
+  | "MASJID_MODE";
+
+export type ScenarioType =
+  | "CLOUD_DROP"
+  | "PEAK_SPIKE"
+  | "KUNDA_THEFT"
+  | "MASJID_MODE"
+  | "CLEAR";
+
+export type HouseRole = "PROSUMER" | "CONSUMER";
+
+export interface KundaAlert {
+  detected: boolean;
+  leak_kw: number;
+  isolated_node: string | null;
+  explanation: string;
+}
+
+export interface GridState {
+  sim_time: string;
+  step_index: number;
+  wapda_tariff_pkr: number;
+  solar_export_pkr: number;
+  p2p_clearing_pkr: number;
+  transformer_load_pct: number;
+  transformer_cap_pct: number;
+  status: GridStatus;
+  active_scenario: ActiveScenario;
+  kunda_alert: KundaAlert;
+}
+
+export interface ProsumerHouseState {
+  name: string;
+  role: "PROSUMER";
+  solar_kw: number;
+  load_kw: number;
+  battery_pct: number;
+  min_battery_guardrail: number;
+  wallet_pkr: number;
+  wapda_baseline_pkr: number;
+  masjid_donation_kwh: number;
+}
+
+export interface ConsumerHouseState {
+  name: string;
+  role: "CONSUMER";
+  solar_kw: number;
+  load_kw: number;
+  battery_pct: number;
+  max_buy_price_pkr: number;
+  wallet_pkr: number;
+  saved_vs_grid_pkr: number;
+}
+
+export type HouseState = ProsumerHouseState | ConsumerHouseState;
+
+export interface MasjidState {
+  name: string;
+  total_donated_kwh: number;
+}
+
+export interface HousesState {
+  house_a: ProsumerHouseState;
+  house_b: ConsumerHouseState;
+  masjid: MasjidState;
+}
+
+export interface SocietyMetrics {
+  total_kwh_traded: number;
+  society_transit_revenue_pkr: number;
+  echogrid_platform_fee_pkr: number;
+  co2_saved_kg: number;
+}
+
+export interface ActiveTrade {
+  from: string;
+  to: string;
+  kwh: number;
+  clearing_price_pkr: number;
+  seller_net_pkr: number;
+  society_fee_pkr: number;
+  platform_fee_pkr: number;
+  approved_by_guardian: boolean;
+  timestamp: string;
+}
+
+export interface AgentLog {
+  time: string;
+  agent: string;
+  action: string;
+  message: string;
+}
+
+export interface FirebaseRootState {
+  grid: GridState;
+  houses: HousesState;
+  society_metrics: SocietyMetrics;
+  active_trade: ActiveTrade;
+  logs: Record<string, AgentLog>;
+}
+
+// --- FastAPI Request / Response Contracts ---
+
+export interface HealthResponse {
+  status: string;
+  service: string;
+}
+
+export interface SimResetResponse {
+  status: string;
+  sim_time: string;
+  state: FirebaseRootState;
+}
+
+export interface SimTickResponse {
+  status: string;
+  sim_time: string;
+  step_index: number;
+  active_trade: ActiveTrade;
+  logs_added: AgentLog[];
+}
+
+export interface ScenarioResponse {
+  status: string;
+  active_scenario: string;
+  message: string;
+}
+
+export interface RecommendedGuardrails {
+  min_battery_guardrail: number;
+  max_buy_price_pkr: number;
+}
+
+export interface BillAuditResponse {
+  utility_provider: string;
+  billing_month: string;
+  peak_units_kwh: number;
+  off_peak_units_kwh: number;
+  exported_solar_kwh: number;
+  total_bill_pkr: number;
+  effective_tariff_pkr: number;
+  net_billing_loss_pkr: number;
+  estimated_echogrid_monthly_savings_pkr: number;
+  recommended_guardrails: RecommendedGuardrails;
+  summary: string;
+}
+
+export interface VoiceCommandResponse {
+  transcript: string;
+  action_taken: string;
+  reply: string;
+  updated_guardrails: Record<string, number | string | boolean>;
+}

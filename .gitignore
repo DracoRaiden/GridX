@@ -1,47 +1,41 @@
-# Environment variables
+# Environment variables (keep .env.example tracked)
 .env
 .env.local
 .env.*.local
 
 # Firebase credentials (NEVER push to GitHub)
+*serviceAccount*.json
 serviceAccountKey.json
 
-# Python
+# Python / Backend
 __pycache__/
+backend/__pycache__/
 *.py[cod]
 *$py.class
 *.so
 .Python
 env/
 venv/
+.venv/
+backend/venv/
+backend/.venv/
 ENV/
 build/
-develop-eggs/
 dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
 *.egg-info/
-.installed.cfg
-*.egg
+*.csv
+backend/simulation_data.csv
 
-# IDE
+# Node / Frontend
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+
+# IDE & OS
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
-
-# OS
 .DS_Store
 Thumbs.db
-
-# Project specific
-*.csv
-simulation_data.csv

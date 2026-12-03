@@ -1,0 +1,9 @@
+fastapi
+uvicorn[standard]
+google-genai
+firebase-admin
+pydantic
+python-dotenv
+python-multipart
+pandas
+numpy
