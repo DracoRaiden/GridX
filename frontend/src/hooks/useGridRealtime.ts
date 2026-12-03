@@ -1,0 +1,52 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { limitToLast, onValue, query, ref } from "firebase/database";
+import { getRealtimeDb } from "@/lib/firebase";
+import type { ActiveTrade, AgentLog, GridState, HousesState, SocietyMetrics } from "@/types/grid";
+
+const baselineGrid: GridState = {
+  sim_time: "06:00", step_index: 0, wapda_tariff_pkr: 65, solar_export_pkr: 11,
+  p2p_clearing_pkr: 40, transformer_load_pct: 35, transformer_cap_pct: 80,
+  status: "NORMAL", active_scenario: "NONE",
+  kunda_alert: { detected: false, leak_kw: 0, isolated_node: null, explanation: "" },
+};
+
+const baselineHouses: HousesState = {
+  house_a: { name: "House 14-A (Solar Villa)", role: "PROSUMER", solar_kw: 0, load_kw: 0.8, battery_pct: 50, min_battery_guardrail: 30, wallet_pkr: 1000, wapda_baseline_pkr: 1000, masjid_donation_kwh: 0 },
+  house_b: { name: "Plaza Shop 4-B (Workshop)", role: "CONSUMER", solar_kw: 0, load_kw: 1.5, battery_pct: 20, max_buy_price_pkr: 45, wallet_pkr: 5000, saved_vs_grid_pkr: 0 },
+  masjid: { name: "Sector C Jamia Masjid", total_donated_kwh: 0 },
+};
+
+const baselineMetrics: SocietyMetrics = { total_kwh_traded: 0, society_transit_revenue_pkr: 0, echogrid_platform_fee_pkr: 0, co2_saved_kg: 0 };
+const baselineTrade: ActiveTrade = { from: "house_a", to: "house_b", kwh: 0, clearing_price_pkr: 40, seller_net_pkr: 30.5, society_fee_pkr: 8, platform_fee_pkr: 1.5, approved_by_guardian: true, timestamp: "06:00" };
+
+export function useGridRealtime() {
+  const [grid, setGrid] = useState<GridState>(baselineGrid);
+  const [houses, setHouses] = useState<HousesState>(baselineHouses);
+  const [societyMetrics, setSocietyMetrics] = useState<SocietyMetrics>(baselineMetrics);
+  const [activeTrade, setActiveTrade] = useState<ActiveTrade>(baselineTrade);
+  const [logs, setLogs] = useState<AgentLog[]>([]);
+  const [firebaseConnected, setFirebaseConnected] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+
+  useEffect(() => {
+    const db = getRealtimeDb();
+    if (!db) return;
+
+    const subscriptions: Array<() => void> = [];
+    subscriptions.push(onValue(ref(db, "grid"), snap => { if (snap.val()) setGrid({ ...baselineGrid, ...snap.val() }); setLastUpdatedAt(new Date().toISOString()); }));
+    subscriptions.push(onValue(ref(db, "houses"), snap => { if (snap.val()) setHouses({ ...baselineHouses, ...snap.val() }); }));
+    subscriptions.push(onValue(ref(db, "society_metrics"), snap => { if (snap.val()) setSocietyMetrics({ ...baselineMetrics, ...snap.val() }); }));
+    subscriptions.push(onValue(ref(db, "active_trade"), snap => { if (snap.val()) setActiveTrade({ ...baselineTrade, ...snap.val() }); }));
+    subscriptions.push(onValue(query(ref(db, "logs"), limitToLast(25)), snap => {
+      const value = snap.val() as Record<string, AgentLog> | null;
+      if (value) setLogs(Object.values(value).filter(Boolean).sort((a, b) => `${b.time}${b.action}`.localeCompare(`${a.time}${a.action}`)).slice(0, 25));
+    }));
+    subscriptions.push(onValue(ref(db, ".info/connected"), snap => setFirebaseConnected(snap.val() === true)));
+
+    return () => subscriptions.forEach(unsubscribe => unsubscribe());
+  }, []);
+
+  return { grid, houses, societyMetrics, activeTrade, logs, firebaseConnected, lastUpdatedAt };
+}

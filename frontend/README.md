@@ -1,36 +1,78 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Echo-Grid frontend
 
-## Getting Started
+The frontend is a Next.js App Router application with TypeScript, Tailwind CSS,
+Firebase Realtime Database listeners, and the Echo-Grid demo dashboard. It is
+already scaffolded and includes the landing page, dashboard, and voice-agent
+page; do not re-run `create-next-app` over this directory.
 
-First, run the development server:
+## Run locally
 
-```bash
+From this directory:
+
+```powershell
+npm install
+Copy-Item .env.example .env.local
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000). Without Firebase values,
+the dashboard uses baseline demo telemetry. Without the backend, API actions
+show an error notification but the pages remain usable.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Connect Firebase Realtime Database
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. In the [Firebase Console](https://console.firebase.google.com/), create or
+   select a Firebase project.
+2. Register a Web App in Project settings and copy its web configuration values
+   into `frontend/.env.local`, matching the names in `.env.example`.
+3. In **Build → Realtime Database**, create a database and copy its database URL
+   (for example `https://<project>-default-rtdb.firebaseio.com`, or the regional
+   URL shown by Firebase) into `NEXT_PUBLIC_FIREBASE_DATABASE_URL`.
+4. Save `.env.local` and restart `npm run dev`. Next.js only reads environment
+   variables at startup/build time.
 
-## Learn More
+The browser uses the Firebase web config only to subscribe to telemetry. Do not
+put a Firebase Admin service-account key in any `NEXT_PUBLIC_*` variable or in
+this frontend directory.
 
-To learn more about Next.js, take a look at the following resources:
+For a local demo with the current unauthenticated browser listener, RTDB rules
+must permit reads for the required paths. Keep writes disabled for clients; the
+backend uses the Admin SDK to write:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```json
+{
+  "rules": {
+    ".read": true,
+    ".write": false
+  }
+}
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+These rules make demo data publicly readable. Use authenticated, least-privilege
+rules before storing private or production data.
 
-## Deploy on Vercel
+## Connect the FastAPI backend
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Start the backend on `http://localhost:8000` and leave
+`NEXT_PUBLIC_API_URL=http://localhost:8000` in `.env.local`. The backend must
+allow the frontend origin; its default `ALLOWED_ORIGINS` includes
+`http://localhost:3000`.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+For live RTDB writes, configure the backend separately with:
+
+- `FIREBASE_DATABASE_URL`: the same RTDB URL used by the frontend.
+- `FIREBASE_SERVICE_ACCOUNT_PATH`: path to a downloaded service-account JSON
+  file, or `FIREBASE_SERVICE_ACCOUNT_JSON`: its JSON content (base64 is also
+  supported).
+
+Keep the service-account file outside source control and never commit it. The
+backend falls back to in-memory state when Admin credentials are absent, so the
+browser will not receive live updates in that mode.
+
+## Current API integration notes
+
+The frontend calls the health, simulation reset/tick/scenario, bill-scan, and
+voice-command endpoints. In the current backend, the bill-scan and
+voice-command routes return demo/stub responses rather than invoking a real VLM
+or speech/agent provider. Those backend integrations and their API credentials
+must be configured server-side before those features are production-ready.
