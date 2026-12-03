@@ -36,8 +36,53 @@ def _load_env_files() -> None:
             load_dotenv(dotenv_path=env_path, override=False)
 
 
+def normalize_service_account_dict(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize literal \\n sequences in private_key into real newlines safely."""
+    normalized = copy.deepcopy(data)
+    private_key = normalized.get("private_key")
+    if isinstance(private_key, str) and "\\n" in private_key:
+        normalized["private_key"] = private_key.replace("\\n", "\n")
+    return normalized
+
+
+def parse_service_account_json(raw_value: str) -> tuple[Optional[Dict[str, Any]], str]:
+    """Parse FIREBASE_SERVICE_ACCOUNT_JSON from Base64 JSON, raw JSON, or escaped-newline JSON."""
+    cleaned = raw_value.strip()
+    if not cleaned:
+        return None, "empty FIREBASE_SERVICE_ACCOUNT_JSON"
+
+    if len(cleaned) >= 2 and cleaned[0] == "'" and cleaned[-1] == "'":
+        cleaned = cleaned[1:-1].strip()
+
+    try:
+        parsed = json.loads(cleaned, strict=False)
+        if isinstance(parsed, str):
+            parsed = json.loads(parsed, strict=False)
+        if isinstance(parsed, dict):
+            return normalize_service_account_dict(parsed), "FIREBASE_SERVICE_ACCOUNT_JSON (raw)"
+    except (json.JSONDecodeError, TypeError):
+        pass
+
+    try:
+        b64_compact = "".join(cleaned.split())
+        if len(b64_compact) >= 2 and b64_compact[0] == '"' and b64_compact[-1] == '"':
+            b64_compact = b64_compact[1:-1]
+        padding = (-len(b64_compact)) % 4
+        if padding:
+            b64_compact += "=" * padding
+        decoded = base64.b64decode(b64_compact, validate=True).decode("utf-8-sig")
+        parsed = json.loads(decoded, strict=False)
+        if isinstance(parsed, dict):
+            return normalize_service_account_dict(parsed), "FIREBASE_SERVICE_ACCOUNT_JSON (base64)"
+    except Exception as exc:
+        logger.warning("Invalid FIREBASE_SERVICE_ACCOUNT_JSON value (%s).", type(exc).__name__)
+        return None, "invalid FIREBASE_SERVICE_ACCOUNT_JSON"
+
+    return None, "invalid FIREBASE_SERVICE_ACCOUNT_JSON"
+
+
 class FirebaseManager:
-    """Thread-safe Firebase RTDB manager supporting Cloud Run JSON, local files, and offline fallback."""
+    """Thread-safe Firebase RTDB manager supporting Render/Cloud Run JSON, local files, and offline fallback."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -62,19 +107,7 @@ class FirebaseManager:
     def _load_service_account(self) -> tuple[Optional[Dict[str, Any]], str]:
         raw_json = os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON", "").strip()
         if raw_json:
-            try:
-                parsed = json.loads(raw_json)
-                if isinstance(parsed, dict):
-                    return parsed, "FIREBASE_SERVICE_ACCOUNT_JSON (raw)"
-            except json.JSONDecodeError:
-                try:
-                    decoded = base64.b64decode(raw_json).decode("utf-8")
-                    parsed = json.loads(decoded)
-                    if isinstance(parsed, dict):
-                        return parsed, "FIREBASE_SERVICE_ACCOUNT_JSON (base64)"
-                except Exception as exc:
-                    logger.warning("Invalid FIREBASE_SERVICE_ACCOUNT_JSON value: %s", exc)
-                    return None, "invalid FIREBASE_SERVICE_ACCOUNT_JSON"
+            return parse_service_account_json(raw_json)
 
         raw_path = (
             os.getenv("FIREBASE_SERVICE_ACCOUNT_PATH", "").strip()
@@ -89,9 +122,9 @@ class FirebaseManager:
             with resolved.open("r", encoding="utf-8") as fh:
                 parsed = json.load(fh)
             if isinstance(parsed, dict):
-                return parsed, f"file:{resolved}"
+                return normalize_service_account_dict(parsed), f"file:{resolved}"
         except Exception as exc:
-            logger.warning("Failed to read service account key at %s: %s", resolved, exc)
+            logger.warning("Failed to read service account key at %s (%s).", resolved, type(exc).__name__)
             return None, f"unreadable file ({resolved})"
 
         return None, f"invalid JSON in {resolved}"

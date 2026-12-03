@@ -15,6 +15,7 @@ Covers:
 
 from __future__ import annotations
 
+import base64
 from concurrent.futures import ThreadPoolExecutor
 import io
 import json
@@ -42,6 +43,7 @@ from firebase_manager import (  # noqa: E402
     LOG_PRUNE_THRESHOLD,
     MAX_LOGS_RETAINED,
     firebase_manager,
+    parse_service_account_json,
 )
 from generate_data import get_step_profile  # noqa: E402
 from llm_client import (  # noqa: E402
@@ -723,9 +725,64 @@ def test_e_hygiene_silence_and_unit_invariants(client: TestClient) -> None:
     assert fail_client.run_tool_loop("Static", "{}", [], {}) is None
     assert fail_client.get_metrics()["fallbacks"] == 1
 
+    # E9. Render deployment hardening: GET /, HEAD /, HEAD /health, and FIREBASE_SERVICE_ACCOUNT_JSON formats
+    resp_root_get = client.get("/")
+    assert resp_root_get.status_code == 200, f"GET / failed: {resp_root_get.status_code}"
+    assert resp_root_get.json() == {
+        "status": "ok",
+        "service": "echogrid-api",
+        "health": "/health",
+        "docs": "/docs",
+    }
+
+    resp_root_head = client.head("/")
+    assert resp_root_head.status_code == 200, f"HEAD / failed: {resp_root_head.status_code}"
+
+    resp_health_head = client.head("/health")
+    assert resp_health_head.status_code == 200, f"HEAD /health failed: {resp_health_head.status_code}"
+
+    dummy_sa = {
+        "type": "service_account",
+        "project_id": "echogrid-demo-test",
+        "client_email": "firebase-adminsdk@echogrid-demo-test.iam.gserviceaccount.com",
+        "private_key": "-----BEGIN PRIVATE KEY-----\nDUMMYLINE1\nDUMMYLINE2\n-----END PRIVATE KEY-----\n",
+    }
+    raw_minified = json.dumps(dummy_sa, separators=(",", ":"))
+    b64_encoded = base64.b64encode(raw_minified.encode("utf-8")).decode("ascii")
+    escaped_sa = dict(dummy_sa)
+    escaped_sa["private_key"] = "-----BEGIN PRIVATE KEY-----\\nDUMMYLINE1\\nDUMMYLINE2\\n-----END PRIVATE KEY-----\\n"
+    raw_double_escaped = json.dumps(escaped_sa)
+
+    parsed_b64, src_b64 = parse_service_account_json(b64_encoded)
+    assert parsed_b64 is not None and "base64" in src_b64
+    assert parsed_b64["project_id"] == dummy_sa["project_id"]
+    assert parsed_b64["private_key"] == dummy_sa["private_key"]
+
+    parsed_raw, src_raw = parse_service_account_json(raw_minified)
+    assert parsed_raw is not None and "raw" in src_raw
+    assert parsed_raw["private_key"] == dummy_sa["private_key"]
+
+    parsed_esc, _ = parse_service_account_json(raw_double_escaped)
+    assert parsed_esc is not None
+    assert parsed_esc["private_key"] == dummy_sa["private_key"]
+
+    prev_sa_env = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON")
+    try:
+        os.environ["FIREBASE_SERVICE_ACCOUNT_JSON"] = b64_encoded
+        loaded_dict, loaded_src = _make_offline_manager()._load_service_account()
+        assert loaded_dict is not None and "base64" in loaded_src
+        assert loaded_dict["client_email"] == dummy_sa["client_email"]
+        assert loaded_dict["private_key"] == dummy_sa["private_key"]
+    finally:
+        if prev_sa_env is None:
+            os.environ.pop("FIREBASE_SERVICE_ACCOUNT_JSON", None)
+        else:
+            os.environ["FIREBASE_SERVICE_ACCOUNT_JSON"] = prev_sa_env
+
     print(
         "[TEST E PASS] Audio silence guard (HTTP 400), hallucination filter, invalid MIME (HTTP 400), "
-        f"422 validation, log cap ({len(retained_logs)}/{MAX_LOGS_RETAINED}), rate limiter, failover & Guardian invariant"
+        f"422 validation, log cap ({len(retained_logs)}/{MAX_LOGS_RETAINED}), rate limiter, failover, "
+        "Guardian invariant, GET/HEAD /, HEAD /health & Base64 Firebase loader"
     )
 
 

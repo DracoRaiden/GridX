@@ -114,7 +114,17 @@ async def unhandled_exception_handler(
 orchestrator = MicrogridOrchestrator(manager=firebase_manager, llm=llm_client)
 
 
-@app.get("/health", response_model=HealthResponse)
+@app.api_route("/", methods=["GET", "HEAD"])
+def root() -> Dict[str, str]:
+    return {
+        "status": "ok",
+        "service": "echogrid-api",
+        "health": "/health",
+        "docs": "/docs",
+    }
+
+
+@app.api_route("/health", methods=["GET", "HEAD"], response_model=HealthResponse)
 def health() -> HealthResponse:
     return HealthResponse(
         status="ok",
