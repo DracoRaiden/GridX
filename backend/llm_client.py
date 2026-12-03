@@ -10,7 +10,9 @@ Uses ONLY active Groq free-tier models:
 from __future__ import annotations
 
 from collections import deque
+import base64
 import inspect
+import io
 import json
 import logging
 import os
@@ -21,6 +23,7 @@ import time
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 from groq import APIConnectionError, APIStatusError, Groq, RateLimitError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +31,18 @@ logger = logging.getLogger(__name__)
 DEFAULT_PRIMARY_MODEL: str = "openai/gpt-oss-20b"
 DEFAULT_GUARDIAN_MODEL: str = "openai/gpt-oss-120b"
 DEFAULT_FALLBACK_MODEL: str = "qwen/qwen3.8-27b"
+DEFAULT_VISION_MODEL: str = "qwen/qwen3.8-27b"
+DEFAULT_WHISPER_MODEL: str = "whisper-large-v3-turbo"
+DEFAULT_WHISPER_FALLBACK_MODEL: str = "whisper-large-v3"
+
+VISION_IMAGE_TOKEN_COST: int = 2048
+VISION_MAX_DIMENSION_PX: int = 1600
+VISION_MAX_BYTES: int = 3 * 1024 * 1024
+WHISPER_DOMAIN_PROMPT: str = (
+    "Urdu, Roman Urdu, and English Pakistani household electricity trading commands: "
+    "bijli, battery, percent, unit, kWh, masjid, donate, WAPDA, PESCO, LESCO, "
+    "solar, Echo-Grid, rupees, mehngi, sasti, bech do, khareed lo."
+)
 
 DEFAULT_MAX_RPM: int = 24
 DEFAULT_MAX_TPM: int = 7000
@@ -112,6 +127,64 @@ def _estimate_tokens(messages: List[Dict[str, Any]], max_tokens: int) -> int:
     serialized = json.dumps(messages, ensure_ascii=False, default=str)
     prompt_est = max(64, len(serialized) // 4)
     return prompt_est + max(64, int(max_tokens))
+
+
+def optimize_image_for_vision(
+    image_bytes: bytes,
+    mime_type: str = "image/png",
+    max_dimension: int = VISION_MAX_DIMENSION_PX,
+    max_bytes: int = VISION_MAX_BYTES,
+) -> Tuple[bytes, str]:
+    """Validate an image with Pillow and downscale/re-encode if it exceeds vision limits."""
+    if not image_bytes:
+        raise ValueError("Empty image payload.")
+
+    normalized_mime = (mime_type or "image/png").strip().lower().split(";")[0]
+    if normalized_mime == "image/jpg":
+        normalized_mime = "image/jpeg"
+
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as raw_img:
+            raw_img.load()
+            img = ImageOps.exif_transpose(raw_img)
+            fmt = (raw_img.format or "").upper()
+            width, height = img.size
+
+            if width <= 0 or height <= 0:
+                raise ValueError("Invalid image dimensions.")
+
+            allowed_mimes = {"image/png", "image/jpeg", "image/webp"}
+            needs_resize = width > max_dimension or height > max_dimension
+            needs_reencode = (len(image_bytes) > max_bytes) or (normalized_mime not in allowed_mimes)
+
+            if not needs_resize and not needs_reencode:
+                return image_bytes, normalized_mime
+
+            work = img.copy()
+            if needs_resize:
+                work.thumbnail((max_dimension, max_dimension), Image.Resampling.LANCZOS)
+
+            # Composite alpha onto white background so text on bills stays high-contrast
+            if work.mode in {"RGBA", "LA"} or (work.mode == "P" and "transparency" in work.info):
+                rgba = work.convert("RGBA")
+                background = Image.new("RGB", rgba.size, (255, 255, 255))
+                background.paste(rgba, mask=rgba.split()[-1])
+                work = background
+            elif work.mode != "RGB":
+                work = work.convert("RGB")
+
+            for quality in (85, 75, 65):
+                buf = io.BytesIO()
+                work.save(buf, format="JPEG", quality=quality, optimize=True)
+                out_bytes = buf.getvalue()
+                if len(out_bytes) <= max_bytes or quality == 65:
+                    return out_bytes, "image/jpeg"
+
+            return image_bytes, "image/jpeg" if fmt == "JPEG" else "image/png"
+    except ValueError:
+        raise
+    except (UnidentifiedImageError, OSError) as exc:
+        raise ValueError(f"Invalid or corrupted image file: {exc}") from exc
 
 
 class ModelRateLimiter:
@@ -223,6 +296,9 @@ class GroqLLMClient:
         primary_model: Optional[str] = None,
         guardian_model: Optional[str] = None,
         fallback_model: Optional[str] = None,
+        vision_model: Optional[str] = None,
+        whisper_model: Optional[str] = None,
+        whisper_fallback_model: Optional[str] = None,
         max_rpm: Optional[int] = None,
         max_tpm: Optional[int] = None,
         use_mock_agents: Optional[bool] = None,
@@ -245,6 +321,17 @@ class GroqLLMClient:
         ).strip()
         self.fallback_model = (
             fallback_model or os.getenv("GROQ_FALLBACK_MODEL") or DEFAULT_FALLBACK_MODEL
+        ).strip()
+        self.vision_model = (
+            vision_model or os.getenv("GROQ_VISION_MODEL") or DEFAULT_VISION_MODEL
+        ).strip()
+        self.whisper_model = (
+            whisper_model or os.getenv("GROQ_WHISPER_MODEL") or DEFAULT_WHISPER_MODEL
+        ).strip()
+        self.whisper_fallback_model = (
+            whisper_fallback_model
+            or os.getenv("GROQ_WHISPER_FALLBACK_MODEL")
+            or DEFAULT_WHISPER_FALLBACK_MODEL
         ).strip()
 
         resolved_rpm = max_rpm if max_rpm is not None else _env_int("GROQ_MAX_RPM", DEFAULT_MAX_RPM)
@@ -697,6 +784,358 @@ class GroqLLMClient:
             self._metrics["fallbacks"] += 1
         return None
 
+    def analyze_image_json(
+        self,
+        image_bytes: bytes,
+        mime_type: str,
+        system_prompt: str,
+        user_prompt: str,
+        model: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Analyze an image with Groq Vision and return structured JSON, or None on fallback.
+
+        Validates and optimizes oversized images via Pillow, accounts for Groq's 2048
+        image token cost in the sliding-window TPM limiter, and retries with exponential
+        backoff + jitter on HTTP 429 and transient 5xx responses.
+        """
+        if self.is_mock_mode or not self.is_configured:
+            return None
+
+        sdk_client = self._get_sdk_client()
+        if sdk_client is None:
+            return None
+
+        try:
+            opt_bytes, opt_mime = optimize_image_for_vision(image_bytes, mime_type)
+        except ValueError as exc:
+            logger.warning("Image validation failed in analyze_image_json: %s", exc)
+            return None
+
+        target_model = (model or os.getenv("GROQ_VISION_MODEL") or self.vision_model).strip()
+        b64_payload = base64.b64encode(opt_bytes).decode("ascii")
+        data_url = f"data:{opt_mime};base64,{b64_payload}"
+
+        messages: List[Dict[str, Any]] = [
+            {"role": "system", "content": system_prompt},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": user_prompt},
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                ],
+            },
+        ]
+
+        max_tokens = 450
+        text_est = max(64, (len(system_prompt) + len(user_prompt)) // 4)
+        est_tokens = VISION_IMAGE_TOKEN_COST + text_est + max_tokens
+        use_json_format = True
+
+        for attempt in range(self.max_retries):
+            slot_ok, token_record = self._acquire_with_short_wait(target_model, est_tokens)
+            if not slot_ok:
+                logger.warning("Vision rate limiter saturated for %s; falling back.", target_model)
+                break
+
+            with self._metrics_lock:
+                self._metrics["total_calls"] += 1
+                m = self._ensure_model_metric_locked(target_model)
+                m["calls"] += 1
+
+            req_kwargs: Dict[str, Any] = {
+                "model": target_model,
+                "messages": messages,
+                "temperature": 0.1,
+                "max_tokens": max_tokens,
+            }
+            if use_json_format:
+                req_kwargs["response_format"] = {"type": "json_object"}
+
+            try:
+                response = sdk_client.chat.completions.create(**req_kwargs)
+                usage = getattr(response, "usage", None)
+                billable = self._record_usage(target_model, usage)
+                self.rate_limiter.reconcile_tokens(
+                    target_model,
+                    token_record,
+                    billable if billable > 0 else est_tokens,
+                )
+
+                choices = getattr(response, "choices", None) or []
+                if not choices:
+                    break
+                content = getattr(choices[0].message, "content", None)
+                parsed = _extract_json_object(content)
+                if parsed is not None:
+                    return parsed
+
+                logger.warning("Vision response from %s was not valid JSON.", target_model)
+                break
+
+            except RateLimitError as exc:
+                self.rate_limiter.reconcile_tokens(target_model, token_record, 0)
+                retry_after = _parse_retry_after(exc)
+                with self._metrics_lock:
+                    self._metrics["failed_calls"] += 1
+                    self._ensure_model_metric_locked(target_model)["errors"] += 1
+
+                if retry_after is not None and retry_after > self.hard_retry_after_cap:
+                    logger.warning(
+                        "Hard 429 on vision model %s (retry-after=%.2fs > %.1fs); aborting.",
+                        target_model,
+                        retry_after,
+                        self.hard_retry_after_cap,
+                    )
+                    break
+
+                if attempt >= self.max_retries - 1:
+                    logger.warning("Exhausted vision 429 retries on %s.", target_model)
+                    break
+
+                exp_delay = min(
+                    self.max_delay,
+                    self.base_delay * (2**attempt) + random.uniform(0.1, 0.5),
+                )
+                delay = min(self.max_delay, max(retry_after or 0.0, exp_delay))
+                with self._metrics_lock:
+                    self._metrics["retries"] += 1
+                    self._ensure_model_metric_locked(target_model)["retries"] += 1
+                logger.warning(
+                    "429 RateLimitError on vision %s (attempt %d/%d); sleeping %.2fs.",
+                    target_model,
+                    attempt + 1,
+                    self.max_retries,
+                    delay,
+                )
+                self._sleep(delay)
+
+            except APIConnectionError as exc:
+                self.rate_limiter.reconcile_tokens(target_model, token_record, 0)
+                with self._metrics_lock:
+                    self._metrics["failed_calls"] += 1
+                    self._ensure_model_metric_locked(target_model)["errors"] += 1
+
+                if attempt >= self.max_retries - 1:
+                    logger.warning("Vision connection retries exhausted on %s: %s", target_model, exc)
+                    break
+
+                delay = min(
+                    self.max_delay,
+                    self.base_delay * (2**attempt) + random.uniform(0.1, 0.5),
+                )
+                with self._metrics_lock:
+                    self._metrics["retries"] += 1
+                    self._ensure_model_metric_locked(target_model)["retries"] += 1
+                self._sleep(delay)
+
+            except APIStatusError as exc:
+                self.rate_limiter.reconcile_tokens(target_model, token_record, 0)
+                status_code = int(getattr(exc, "status_code", 0) or 0)
+                with self._metrics_lock:
+                    self._metrics["failed_calls"] += 1
+                    self._ensure_model_metric_locked(target_model)["errors"] += 1
+
+                if status_code >= 500 and attempt < self.max_retries - 1:
+                    delay = min(
+                        self.max_delay,
+                        self.base_delay * (2**attempt) + random.uniform(0.1, 0.5),
+                    )
+                    with self._metrics_lock:
+                        self._metrics["retries"] += 1
+                        self._ensure_model_metric_locked(target_model)["retries"] += 1
+                    self._sleep(delay)
+                    continue
+
+                if status_code == 400 and use_json_format and "response_format" in str(exc).lower() and attempt < self.max_retries - 1:
+                    use_json_format = False
+                    with self._metrics_lock:
+                        self._metrics["retries"] += 1
+                        self._ensure_model_metric_locked(target_model)["retries"] += 1
+                    continue
+
+                logger.warning("Groq vision APIStatusError (%d) on %s: %s", status_code, target_model, exc)
+                break
+
+            except Exception as exc:  # pragma: no cover - defensive guard
+                self.rate_limiter.reconcile_tokens(target_model, token_record, 0)
+                with self._metrics_lock:
+                    self._metrics["failed_calls"] += 1
+                    self._ensure_model_metric_locked(target_model)["errors"] += 1
+                logger.warning("Unexpected Groq vision error on %s: %s", target_model, exc)
+                break
+
+        with self._metrics_lock:
+            self._metrics["fallbacks"] += 1
+        return None
+
+    def transcribe_audio(
+        self,
+        audio_bytes: bytes,
+        filename: str = "command.webm",
+    ) -> Optional[str]:
+        """Transcribe Urdu/Roman Urdu/English audio via Groq Whisper with failover.
+
+        Uses GROQ_WHISPER_MODEL (default whisper-large-v3-turbo) and automatically fails
+        over to GROQ_WHISPER_FALLBACK_MODEL (default whisper-large-v3) on 429 or 5xx.
+        Returns trimmed transcript string, or None cleanly on complete failure/missing key.
+        """
+        if self.is_mock_mode or not self.is_configured or not audio_bytes:
+            return None
+
+        sdk_client = self._get_sdk_client()
+        if sdk_client is None:
+            return None
+
+        safe_filename = (filename or "command.webm").strip() or "command.webm"
+        primary_whisper = (os.getenv("GROQ_WHISPER_MODEL") or self.whisper_model).strip()
+        fallback_whisper = (
+            os.getenv("GROQ_WHISPER_FALLBACK_MODEL") or self.whisper_fallback_model
+        ).strip()
+
+        chain: List[str] = []
+        for candidate in (primary_whisper, fallback_whisper):
+            if candidate and candidate not in chain:
+                chain.append(candidate)
+
+        est_tokens = 256
+
+        for model_idx, candidate_model in enumerate(chain):
+            if model_idx > 0:
+                with self._metrics_lock:
+                    self._metrics["failovers"] += 1
+                logger.info("Failing over Groq Whisper transcription to '%s'", candidate_model)
+
+            for attempt in range(self.max_retries):
+                slot_ok, token_record = self._acquire_with_short_wait(candidate_model, est_tokens)
+                if not slot_ok:
+                    break
+
+                with self._metrics_lock:
+                    self._metrics["total_calls"] += 1
+                    m = self._ensure_model_metric_locked(candidate_model)
+                    m["calls"] += 1
+
+                try:
+                    response = sdk_client.audio.transcriptions.create(
+                        file=(safe_filename, audio_bytes),
+                        model=candidate_model,
+                        prompt=WHISPER_DOMAIN_PROMPT,
+                        temperature=0.0,
+                    )
+                    usage = getattr(response, "usage", None)
+                    billable = self._record_usage(candidate_model, usage)
+                    self.rate_limiter.reconcile_tokens(
+                        candidate_model,
+                        token_record,
+                        billable if billable > 0 else est_tokens,
+                    )
+                    raw_text = (
+                        response
+                        if isinstance(response, str)
+                        else getattr(response, "text", None)
+                    )
+                    if raw_text is None:
+                        return ""
+                    return str(raw_text).strip()
+
+                except RateLimitError as exc:
+                    self.rate_limiter.reconcile_tokens(candidate_model, token_record, 0)
+                    retry_after = _parse_retry_after(exc)
+                    with self._metrics_lock:
+                        self._metrics["failed_calls"] += 1
+                        self._ensure_model_metric_locked(candidate_model)["errors"] += 1
+
+                    if retry_after is not None and retry_after > self.hard_retry_after_cap:
+                        logger.warning(
+                            "Hard 429 on Whisper %s (retry-after=%.2fs > %.1fs); failing over.",
+                            candidate_model,
+                            retry_after,
+                            self.hard_retry_after_cap,
+                        )
+                        break
+
+                    if attempt >= self.max_retries - 1:
+                        logger.warning(
+                            "Exhausted %d Whisper 429 retries on %s; failing over.",
+                            self.max_retries,
+                            candidate_model,
+                        )
+                        break
+
+                    exp_delay = min(
+                        self.max_delay,
+                        self.base_delay * (2**attempt) + random.uniform(0.1, 0.5),
+                    )
+                    delay = min(self.max_delay, max(retry_after or 0.0, exp_delay))
+                    with self._metrics_lock:
+                        self._metrics["retries"] += 1
+                        self._ensure_model_metric_locked(candidate_model)["retries"] += 1
+                    logger.warning(
+                        "429 RateLimitError on Whisper %s (attempt %d/%d); sleeping %.2fs.",
+                        candidate_model,
+                        attempt + 1,
+                        self.max_retries,
+                        delay,
+                    )
+                    self._sleep(delay)
+
+                except APIConnectionError as exc:
+                    self.rate_limiter.reconcile_tokens(candidate_model, token_record, 0)
+                    with self._metrics_lock:
+                        self._metrics["failed_calls"] += 1
+                        self._ensure_model_metric_locked(candidate_model)["errors"] += 1
+
+                    if attempt >= self.max_retries - 1:
+                        logger.warning("Whisper connection retries exhausted on %s: %s", candidate_model, exc)
+                        break
+
+                    delay = min(
+                        self.max_delay,
+                        self.base_delay * (2**attempt) + random.uniform(0.1, 0.5),
+                    )
+                    with self._metrics_lock:
+                        self._metrics["retries"] += 1
+                        self._ensure_model_metric_locked(candidate_model)["retries"] += 1
+                    self._sleep(delay)
+
+                except APIStatusError as exc:
+                    self.rate_limiter.reconcile_tokens(candidate_model, token_record, 0)
+                    status_code = int(getattr(exc, "status_code", 0) or 0)
+                    with self._metrics_lock:
+                        self._metrics["failed_calls"] += 1
+                        self._ensure_model_metric_locked(candidate_model)["errors"] += 1
+
+                    if status_code >= 500 and attempt < self.max_retries - 1:
+                        delay = min(
+                            self.max_delay,
+                            self.base_delay * (2**attempt) + random.uniform(0.1, 0.5),
+                        )
+                        with self._metrics_lock:
+                            self._metrics["retries"] += 1
+                            self._ensure_model_metric_locked(candidate_model)["retries"] += 1
+                        self._sleep(delay)
+                        continue
+
+                    logger.warning(
+                        "Groq Whisper APIStatusError (%d) on %s; failing over: %s",
+                        status_code,
+                        candidate_model,
+                        exc,
+                    )
+                    break
+
+                except Exception as exc:  # pragma: no cover - defensive guard
+                    self.rate_limiter.reconcile_tokens(candidate_model, token_record, 0)
+                    with self._metrics_lock:
+                        self._metrics["failed_calls"] += 1
+                        self._ensure_model_metric_locked(candidate_model)["errors"] += 1
+                    logger.warning("Unexpected Groq Whisper error on %s: %s", candidate_model, exc)
+                    break
+
+        with self._metrics_lock:
+            self._metrics["fallbacks"] += 1
+        return None
+
     def get_metrics(self) -> Dict[str, Any]:
         """Return thread-safe telemetry of calls, retries, failovers, and per-model token usage."""
         with self._metrics_lock:
@@ -716,6 +1155,9 @@ class GroqLLMClient:
                 "primary_model": self.primary_model,
                 "guardian_model": self.guardian_model,
                 "fallback_model": self.fallback_model,
+                "vision_model": self.vision_model,
+                "whisper_model": self.whisper_model,
+                "whisper_fallback_model": self.whisper_fallback_model,
                 "max_rpm": self.rate_limiter.max_rpm,
                 "max_tpm": self.rate_limiter.max_tpm,
                 "total_calls": self._metrics["total_calls"],

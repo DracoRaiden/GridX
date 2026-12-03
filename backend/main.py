@@ -8,6 +8,7 @@ from typing import Optional
 
 from dotenv import load_dotenv
 from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
 
@@ -27,6 +28,7 @@ _load_startup_env()
 
 from firebase_manager import firebase_manager  # noqa: E402
 from llm_client import llm_client  # noqa: E402
+from multimodal import process_voice_command, scan_and_audit_bill  # noqa: E402
 from orchestrator import MicrogridOrchestrator  # noqa: E402
 from schemas import (  # noqa: E402
     ActiveTrade,
@@ -34,7 +36,6 @@ from schemas import (  # noqa: E402
     BillAuditResponse,
     FirebaseRootState,
     HealthResponse,
-    RecommendedGuardrails,
     ScenarioRequest,
     ScenarioResponse,
     SimResetRequest,
@@ -44,6 +45,10 @@ from schemas import (  # noqa: E402
     VoiceCommandResponse,
     build_initial_firebase_state,
 )
+
+MAX_BILL_IMAGE_BYTES: int = 10 * 1024 * 1024
+MAX_VOICE_AUDIO_BYTES: int = 15 * 1024 * 1024
+ALLOWED_BILL_MIME_TYPES = {"image/png", "image/jpeg", "image/webp"}
 
 app = FastAPI(
     title="Echo-Grid API",
@@ -153,41 +158,60 @@ async def agent_bill_scan(
     file: Optional[UploadFile] = File(default=None),
     sample_id: Optional[str] = Form(default=None),
 ) -> BillAuditResponse:
-    if file is None and not sample_id:
+    clean_sample_id = sample_id.strip().lower() if sample_id and sample_id.strip() else None
+
+    if file is None and not clean_sample_id:
         raise HTTPException(
             status_code=400,
             detail="Provide either a bill image 'file' or a 'sample_id' ('pesco_1' | 'lesco_1').",
         )
 
-    if sample_id and sample_id not in {"pesco_1", "lesco_1"}:
+    if clean_sample_id and clean_sample_id not in {"pesco_1", "lesco_1"}:
         raise HTTPException(
             status_code=400,
             detail="Invalid sample_id. Allowed values: 'pesco_1', 'lesco_1'.",
         )
 
-    provider = "LESCO" if sample_id == "lesco_1" else "PESCO"
-    source_label = sample_id or (file.filename if file else "uploaded_bill")
+    file_bytes: Optional[bytes] = None
+    mime_type: Optional[str] = None
+    if file is not None:
+        raw_mime = (file.content_type or "").strip().lower().split(";")[0]
+        if raw_mime == "image/jpg":
+            raw_mime = "image/jpeg"
+        if raw_mime not in ALLOWED_BILL_MIME_TYPES:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Unsupported image MIME type '{file.content_type}'. "
+                    "Allowed types: image/png, image/jpeg, image/webp."
+                ),
+            )
 
-    return BillAuditResponse(
-        utility_provider=provider,
-        billing_month="2026-06",
-        peak_units_kwh=320.0,
-        off_peak_units_kwh=410.0,
-        exported_solar_kwh=280.0,
-        total_bill_pkr=36500.0,
-        effective_tariff_pkr=50.0,
-        net_billing_loss_pkr=8120.0,
-        estimated_echogrid_monthly_savings_pkr=11400.0,
-        recommended_guardrails=RecommendedGuardrails(
-            min_battery_guardrail=35.0,
-            max_buy_price_pkr=42.0,
-        ),
-        summary=(
-            f"Stub audit for {provider} ({source_label}): under 2026 net-billing rules "
-            "(11.0 PKR export vs 65.0 PKR peak), shifting surplus to P2P at 40.0 PKR/kWh "
-            "recovers ~11,400 PKR/month."
-        ),
-    )
+        file_bytes = await file.read(MAX_BILL_IMAGE_BYTES + 1)
+        if len(file_bytes) > MAX_BILL_IMAGE_BYTES:
+            raise HTTPException(
+                status_code=400,
+                detail="Uploaded bill image exceeds the 10 MB maximum size limit.",
+            )
+        if len(file_bytes) == 0:
+            if not clean_sample_id:
+                raise HTTPException(status_code=400, detail="Uploaded bill image file is empty.")
+            file_bytes = None
+        else:
+            mime_type = raw_mime
+
+    try:
+        result = await run_in_threadpool(
+            scan_and_audit_bill,
+            firebase_manager,
+            llm_client,
+            file_bytes,
+            mime_type,
+            clean_sample_id,
+        )
+        return BillAuditResponse.model_validate(result)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/agent/voice-command", response_model=VoiceCommandResponse)
@@ -195,24 +219,38 @@ async def agent_voice_command(
     audio: Optional[UploadFile] = File(default=None),
     text: Optional[str] = Form(default=None),
 ) -> VoiceCommandResponse:
-    if audio is None and not (text and text.strip()):
+    clean_text = text.strip() if text and text.strip() else None
+
+    audio_bytes: Optional[bytes] = None
+    audio_filename: Optional[str] = None
+    if audio is not None:
+        audio_bytes = await audio.read(MAX_VOICE_AUDIO_BYTES + 1)
+        if len(audio_bytes) > MAX_VOICE_AUDIO_BYTES:
+            raise HTTPException(
+                status_code=400,
+                detail="Uploaded audio file exceeds the 15 MB maximum size limit.",
+            )
+        if len(audio_bytes) == 0:
+            audio_bytes = None
+        else:
+            audio_filename = audio.filename or "command.webm"
+
+    if audio_bytes is None and not clean_text:
         raise HTTPException(
             status_code=400,
             detail="Provide either an 'audio' file or a non-empty 'text' command.",
         )
 
-    transcript = (
-        text.strip()
-        if text and text.strip()
-        else f"[Audio command received: {audio.filename if audio else 'recording'}]"
-    )
-
-    return VoiceCommandResponse(
-        transcript=transcript,
-        action_taken="NOOP_STUB",
-        reply="Voice command received by Echo-Grid stub endpoint. Guardrails unchanged.",
-        updated_guardrails={
-            "min_battery_guardrail": 30.0,
-            "max_buy_price_pkr": 45.0,
-        },
-    )
+    try:
+        result = await run_in_threadpool(
+            process_voice_command,
+            firebase_manager,
+            llm_client,
+            audio_bytes,
+            audio_filename,
+            clean_text,
+            orchestrator,
+        )
+        return VoiceCommandResponse.model_validate(result)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

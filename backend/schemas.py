@@ -194,6 +194,19 @@ class BillAuditResponse(BaseModel):
     estimated_echogrid_monthly_savings_pkr: float
     recommended_guardrails: RecommendedGuardrails
     summary: str
+    # Backward-compatible M3 audit breakdown fields
+    role: Literal["PROSUMER", "CONSUMER"] = "PROSUMER"
+    consumer_name: str = ""
+    monthly_units_kwh: float = 0.0
+    peak_tariff_pkr: float = WAPDA_TARIFF_PKR
+    current_net_billing_income_pkr: Optional[float] = None
+    echogrid_projected_income_pkr: Optional[float] = None
+    current_grid_cost_pkr: Optional[float] = None
+    echogrid_projected_cost_pkr: Optional[float] = None
+    monthly_net_gain_pkr: float = 0.0
+    target_house: str = "house_a"
+    applied_guardrails: Dict[str, Any] = Field(default_factory=dict)
+    analysis_source: str = "groq_vision"
 
 
 class VoiceCommandResponse(BaseModel):
