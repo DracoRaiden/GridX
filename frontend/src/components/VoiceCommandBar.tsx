@@ -1,0 +1,72 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Mic, Send, Square } from "lucide-react";
+import { sendVoiceCommand } from "@/lib/api";
+import type { VoiceCommandResponse } from "@/types/grid";
+
+export default function VoiceCommandBar({ notify }: { notify: (message: string, type?: "success" | "error") => void }) {
+  const [text, setText] = useState("");
+  const [recording, setRecording] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [response, setResponse] = useState<VoiceCommandResponse | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+
+  useEffect(() => {
+    if (!recording) return;
+    const interval = window.setInterval(() => setSeconds(value => value + 1), 1000);
+    return () => window.clearInterval(interval);
+  }, [recording]);
+
+  const submitText = async (value: string) => {
+    if (!value.trim()) return;
+    setLoading(true);
+    try { const data = await sendVoiceCommand({ text: value.trim() }); setResponse(data); notify("Voice / text command applied"); }
+    catch (error) { notify(error instanceof Error ? error.message : "Command failed", "error"); }
+    finally { setLoading(false); }
+  };
+
+  const toggleRecording = async () => {
+    if (recording) {
+      recorderRef.current?.stop();
+      setRecording(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = ["audio/webm","audio/mp4","audio/ogg"].find(type => MediaRecorder.isTypeSupported(type));
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      chunksRef.current = [];
+      recorder.ondataavailable = event => { if (event.data.size) chunksRef.current.push(event.data); };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach(track => track.stop());
+        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        setLoading(true);
+        try { const data = await sendVoiceCommand({ audio: blob }); setResponse(data); notify("Audio command processed"); }
+        catch (error) { notify(error instanceof Error ? error.message : "Audio command failed", "error"); }
+        finally { setLoading(false); setSeconds(0); }
+      };
+      recorder.start(); recorderRef.current = recorder; setSeconds(0); setRecording(true);
+    } catch {
+      notify("Microphone permission denied. Use the text command box instead.", "error");
+    }
+  };
+
+  const chips = [
+    "Meri battery 40% se neeche na jaye",
+    "Aaj 3 baje 2 unit masjid ko donate kar do",
+    "Set max workshop buy price to 42 PKR",
+  ];
+
+  return (
+    <section id="voice-command" className="rounded-xl border border-slate-800/80 bg-slate-900/70 p-4">
+      <div className="flex items-center justify-between"><div><p className="text-xs font-bold">Urdu / Roman Urdu / English Agent</p><p className="text-[9px] text-slate-500">Speak or type a resident guardrail</p></div><button onClick={toggleRecording} className={`grid h-10 w-10 place-items-center rounded-full ${recording ? "bg-rose-500 text-white alert-pulse" : "border border-emerald-400/30 bg-emerald-400/10 text-emerald-400"}`}>{recording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}</button></div>
+      {recording && <p className="mt-2 font-mono text-[10px] text-rose-400">Recording {seconds}s — tap stop to send</p>}
+      <div className="mt-3 flex gap-2"><input value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === "Enter") submitText(text); }} placeholder="Meri battery 40% se neeche na jaye" className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-xs outline-none focus:border-sky-400" /><button onClick={() => submitText(text)} disabled={loading} className="grid h-9 w-9 place-items-center self-center rounded-lg bg-sky-400 text-slate-950"><Send className="h-4 w-4" /></button></div>
+      <div className="mt-3 flex flex-wrap gap-2">{chips.map(chip => <button key={chip} onClick={() => submitText(chip)} disabled={loading} className="rounded-full border border-slate-700 px-2.5 py-1.5 text-[9px] text-slate-400 hover:border-emerald-400/40 hover:text-emerald-300">{chip}</button>)}</div>
+      {response && <div className="mt-3 rounded-lg border border-violet-400/20 bg-violet-400/5 p-3"><div className="flex items-center justify-between gap-2"><p className="text-[10px] text-slate-500">Transcript</p><span className="rounded bg-violet-400/10 px-2 py-1 text-[9px] font-bold text-violet-300">{response.action_taken}</span></div><p className="mt-1 text-xs text-slate-300">{response.transcript}</p><p className="mt-2 text-xs text-emerald-300">{response.reply}</p><div className="mt-2 flex flex-wrap gap-1">{Object.entries(response.updated_guardrails).map(([key,value]) => <span key={key} className="rounded-full border border-slate-700 px-2 py-1 text-[9px] text-slate-400">{key}: {String(value)}</span>)}</div></div>}
+    </section>
+  );
+}
