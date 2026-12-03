@@ -22,6 +22,9 @@ logger = logging.getLogger(__name__)
 
 _STATE_BRANCHES = ("grid", "houses", "society_metrics", "active_trade")
 _ALLOWED_HOUSE_KEYS = ("house_a", "house_b", "masjid")
+MAX_LOGS_RETAINED: int = 100
+LOG_PRUNE_THRESHOLD: int = 120
+_PRUNE_CHECK_INTERVAL: int = 20
 
 
 def _load_env_files() -> None:
@@ -41,6 +44,7 @@ class FirebaseManager:
         self.connected: bool = False
         self._memory_store: Dict[str, Any] = {}
         self._log_seq: int = 0
+        self._writes_since_prune: int = 0
         self._init_firebase()
 
     def _resolve_credential_path(self, raw_path: str) -> Optional[Path]:
@@ -163,6 +167,7 @@ class FirebaseManager:
 
             root_payload["logs"] = {}
             self._log_seq = 0
+            self._writes_since_prune = 0
 
             if self.connected:
                 db.reference("/").set(root_payload)
@@ -200,8 +205,36 @@ class FirebaseManager:
                 for branch, value in filtered_patch.items():
                     self._memory_store[branch] = copy.deepcopy(value)
 
+    def _prune_logs_locked(self) -> int:
+        """Keep at most MAX_LOGS_RETAINED latest entries once logs exceed LOG_PRUNE_THRESHOLD."""
+        if self.connected:
+            self._writes_since_prune += 1
+            if self._writes_since_prune < _PRUNE_CHECK_INTERVAL:
+                return 0
+            self._writes_since_prune = 0
+            try:
+                keys_map = db.reference("/logs").get(shallow=True)
+                if isinstance(keys_map, dict) and len(keys_map) > LOG_PRUNE_THRESHOLD:
+                    sorted_keys = sorted(keys_map.keys())
+                    stale_keys = sorted_keys[:-MAX_LOGS_RETAINED]
+                    if stale_keys:
+                        db.reference("/logs").update({k: None for k in stale_keys})
+                        return len(stale_keys)
+            except Exception as exc:
+                logger.warning("Failed to prune old Firebase /logs entries: %s", exc)
+            return 0
+
+        logs_dict = self._memory_store.get("logs")
+        if isinstance(logs_dict, dict) and len(logs_dict) > LOG_PRUNE_THRESHOLD:
+            sorted_keys = sorted(logs_dict.keys())
+            stale_keys = sorted_keys[:-MAX_LOGS_RETAINED]
+            for key in stale_keys:
+                logs_dict.pop(key, None)
+            return len(stale_keys)
+        return 0
+
     def append_log(self, time_str: str, agent: str, action: str, message: str) -> str:
-        """Push exactly ONE log entry to /logs and return the generated key."""
+        """Push exactly ONE log entry to /logs and prune oldest entries if unbounded."""
         with self._lock:
             entry = {
                 "time": str(time_str),
@@ -211,6 +244,7 @@ class FirebaseManager:
             }
             if self.connected:
                 pushed = db.reference("/logs").push(entry)
+                self._prune_logs_locked()
                 return str(pushed.key)
 
             if not self._memory_store:
@@ -222,8 +256,9 @@ class FirebaseManager:
                 self._memory_store["logs"] = {}
 
             self._log_seq += 1
-            log_key = f"log_{self._log_seq:04d}_{uuid.uuid4().hex[:6]}"
+            log_key = f"log_{self._log_seq:06d}_{uuid.uuid4().hex[:6]}"
             self._memory_store["logs"][log_key] = entry
+            self._prune_logs_locked()
             return log_key
 
     def update_guardrails(self, house_key: str, updates: Dict[str, Any]) -> Dict[str, Any]:

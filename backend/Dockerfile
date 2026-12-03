@@ -10,6 +10,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
+# Pre-generate high-contrast sample bills into /app/sample_assets for zero cold-start latency
+RUN python -c "from samples import get_sample_bill; get_sample_bill('pesco_1'); get_sample_bill('lesco_1')"
+
 EXPOSE 8080
 
-CMD ["sh", "-c", "uvicorn main:app --host 0.0.0.0 --port ${PORT:-8080}"]
+CMD ["sh", "-c", "uvicorn main:app --host 0.0.0.0 --port ${PORT:-8080} --workers 1"]

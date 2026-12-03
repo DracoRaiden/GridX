@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import threading
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 from dotenv import load_dotenv
-from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 
 def _load_startup_env() -> None:
@@ -46,9 +50,15 @@ from schemas import (  # noqa: E402
     build_initial_firebase_state,
 )
 
+logger = logging.getLogger(__name__)
+
 MAX_BILL_IMAGE_BYTES: int = 10 * 1024 * 1024
 MAX_VOICE_AUDIO_BYTES: int = 15 * 1024 * 1024
 ALLOWED_BILL_MIME_TYPES = {"image/png", "image/jpeg", "image/webp"}
+
+# Global re-entrant lock serializing all Firebase read-modify-write endpoints so
+# rapid Next.js auto-play polling + simultaneous scenario/voice clicks never race.
+state_lock = threading.RLock()
 
 app = FastAPI(
     title="Echo-Grid API",
@@ -58,14 +68,48 @@ app = FastAPI(
 
 raw_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000")
 allowed_origins = [origin.strip() for origin in raw_origins.split(",") if origin.strip()]
+raw_origin_regex = os.getenv("ALLOWED_ORIGIN_REGEX", "").strip()
+allowed_origin_regex: Optional[str] = raw_origin_regex or None
+has_wildcard_origin = "*" in allowed_origins
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
-    allow_credentials=True,
+    allow_origin_regex=allowed_origin_regex,
+    allow_credentials=not has_wildcard_origin,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_exception_handler(
+    _request: Request,
+    exc: RequestValidationError,
+) -> JSONResponse:
+    sanitized_errors: List[Dict[str, Any]] = []
+    for err in exc.errors():
+        sanitized_errors.append(
+            {
+                "loc": list(err.get("loc", ())),
+                "msg": str(err.get("msg", "Invalid request field.")),
+                "type": str(err.get("type", "value_error")),
+            }
+        )
+    return JSONResponse(status_code=422, content={"detail": sanitized_errors})
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    logger.exception("Unhandled error on %s %s: %s", request.method, request.url.path, type(exc).__name__)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error. Please try again."},
+    )
+
 
 orchestrator = MicrogridOrchestrator(manager=firebase_manager, llm=llm_client)
 
@@ -84,73 +128,76 @@ def health() -> HealthResponse:
 
 @app.post("/api/sim/reset", response_model=SimResetResponse, response_model_by_alias=True)
 def sim_reset(_: SimResetRequest = Body(default_factory=SimResetRequest)) -> SimResetResponse:
-    initial_dict = build_initial_firebase_state().model_dump(by_alias=True)
-    initial_dict["grid"]["active_scenario"] = "NONE"
-    initial_dict["grid"]["kunda_alert"] = {
-        "detected": False,
-        "leak_kw": 0.0,
-        "isolated_node": None,
-        "explanation": "",
-    }
-    fresh_dict = firebase_manager.reset_state(initial_dict)
-    validated_state = FirebaseRootState.model_validate(fresh_dict)
-    return SimResetResponse(
-        status="reset",
-        sim_time=validated_state.grid.sim_time,
-        state=validated_state,
-    )
+    with state_lock:
+        initial_dict = build_initial_firebase_state().model_dump(by_alias=True)
+        initial_dict["grid"]["active_scenario"] = "NONE"
+        initial_dict["grid"]["kunda_alert"] = {
+            "detected": False,
+            "leak_kw": 0.0,
+            "isolated_node": None,
+            "explanation": "",
+        }
+        fresh_dict = firebase_manager.reset_state(initial_dict)
+        validated_state = FirebaseRootState.model_validate(fresh_dict)
+        return SimResetResponse(
+            status="reset",
+            sim_time=validated_state.grid.sim_time,
+            state=validated_state,
+        )
 
 
 @app.post("/api/sim/tick", response_model=SimTickResponse, response_model_by_alias=True)
 def sim_tick(payload: SimTickRequest = Body(default_factory=SimTickRequest)) -> SimTickResponse:
-    current_state = firebase_manager.get_state()
-    updated_state, log_events = orchestrator.run_tick(current_state, payload.step_delta)
-    firebase_manager.update_state(updated_state)
+    with state_lock:
+        current_state = firebase_manager.get_state()
+        updated_state, log_events = orchestrator.run_tick(current_state, payload.step_delta)
+        firebase_manager.update_state(updated_state)
 
-    logs_added = []
-    for event in log_events:
-        firebase_manager.append_log(
-            event["time"],
-            event["agent"],
-            event["action"],
-            event["message"],
+        logs_added = []
+        for event in log_events:
+            firebase_manager.append_log(
+                event["time"],
+                event["agent"],
+                event["action"],
+                event["message"],
+            )
+            logs_added.append(AgentLog(**event))
+
+        return SimTickResponse(
+            status="ok",
+            sim_time=updated_state["grid"]["sim_time"],
+            step_index=updated_state["grid"]["step_index"],
+            active_trade=ActiveTrade.model_validate(updated_state["active_trade"]),
+            logs_added=logs_added,
         )
-        logs_added.append(AgentLog(**event))
-
-    return SimTickResponse(
-        status="ok",
-        sim_time=updated_state["grid"]["sim_time"],
-        step_index=updated_state["grid"]["step_index"],
-        active_trade=ActiveTrade.model_validate(updated_state["active_trade"]),
-        logs_added=logs_added,
-    )
 
 
 @app.post("/api/sim/scenario", response_model=ScenarioResponse)
 def sim_scenario(payload: ScenarioRequest) -> ScenarioResponse:
-    current_state = firebase_manager.get_state()
-    updated_state, log_events = orchestrator.run_scenario(current_state, payload.type)
-    firebase_manager.update_state(updated_state)
+    with state_lock:
+        current_state = firebase_manager.get_state()
+        updated_state, log_events = orchestrator.run_scenario(current_state, payload.type)
+        firebase_manager.update_state(updated_state)
 
-    for event in log_events:
-        firebase_manager.append_log(
-            event["time"],
-            event["agent"],
-            event["action"],
-            event["message"],
+        for event in log_events:
+            firebase_manager.append_log(
+                event["time"],
+                event["agent"],
+                event["action"],
+                event["message"],
+            )
+
+        active_scenario = updated_state["grid"]["active_scenario"]
+        summary_msg = (
+            log_events[-1]["message"]
+            if log_events
+            else f"Scenario '{payload.type}' injected."
         )
-
-    active_scenario = updated_state["grid"]["active_scenario"]
-    summary_msg = (
-        log_events[-1]["message"]
-        if log_events
-        else f"Scenario '{payload.type}' injected."
-    )
-    return ScenarioResponse(
-        status="ok",
-        active_scenario=active_scenario,
-        message=summary_msg,
-    )
+        return ScenarioResponse(
+            status="ok",
+            active_scenario=active_scenario,
+            message=summary_msg,
+        )
 
 
 @app.post("/api/agent/bill-scan", response_model=BillAuditResponse)
@@ -200,15 +247,18 @@ async def agent_bill_scan(
         else:
             mime_type = raw_mime
 
+    def _locked_bill_scan() -> Dict[str, Any]:
+        with state_lock:
+            return scan_and_audit_bill(
+                firebase_manager,
+                llm_client,
+                file_bytes,
+                mime_type,
+                clean_sample_id,
+            )
+
     try:
-        result = await run_in_threadpool(
-            scan_and_audit_bill,
-            firebase_manager,
-            llm_client,
-            file_bytes,
-            mime_type,
-            clean_sample_id,
-        )
+        result = await run_in_threadpool(_locked_bill_scan)
         return BillAuditResponse.model_validate(result)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -241,16 +291,19 @@ async def agent_voice_command(
             detail="Provide either an 'audio' file or a non-empty 'text' command.",
         )
 
+    def _locked_voice_command() -> Dict[str, Any]:
+        with state_lock:
+            return process_voice_command(
+                firebase_manager,
+                llm_client,
+                audio_bytes,
+                audio_filename,
+                clean_text,
+                orchestrator,
+            )
+
     try:
-        result = await run_in_threadpool(
-            process_voice_command,
-            firebase_manager,
-            llm_client,
-            audio_bytes,
-            audio_filename,
-            clean_text,
-            orchestrator,
-        )
+        result = await run_in_threadpool(_locked_voice_command)
         return VoiceCommandResponse.model_validate(result)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

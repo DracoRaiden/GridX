@@ -14,12 +14,15 @@ from __future__ import annotations
 import copy
 import io
 import os
+import tempfile
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 from PIL import Image, ImageDraw, ImageFont
 
 SAMPLE_ASSETS_DIR: Path = Path(__file__).resolve().parent / "sample_assets"
+FALLBACK_SAMPLE_ASSETS_DIR: Path = Path(tempfile.gettempdir()) / "sample_assets"
 
 SAMPLE_PROFILES: Dict[str, Dict[str, Any]] = {
     "pesco_1": {
@@ -298,10 +301,23 @@ def _build_fallback_extraction(profile: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _try_write_sample_cache(cache_dir: Path, normalized: str, png_bytes: bytes) -> bool:
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        asset_path = cache_dir / f"{normalized}.png"
+        tmp_path = cache_dir / f".{normalized}.{uuid.uuid4().hex[:8]}.tmp.png"
+        tmp_path.write_bytes(png_bytes)
+        os.replace(tmp_path, asset_path)
+        return True
+    except OSError:
+        return False
+
+
 def get_sample_bill(sample_id: str) -> Tuple[bytes, str, Dict[str, Any]]:
     """Return (png_bytes, mime_type, verified_fallback_dict) for 'pesco_1' or 'lesco_1'.
 
-    Generates and caches the PNG image under backend/sample_assets/{sample_id}.png.
+    Reads cached PNG from backend/sample_assets/ (or /tmp/sample_assets fallback if
+    the container filesystem is read-only), rendering on demand if missing.
     """
     normalized = (sample_id or "").strip().lower()
     if normalized not in SAMPLE_PROFILES:
@@ -310,15 +326,16 @@ def get_sample_bill(sample_id: str) -> Tuple[bytes, str, Dict[str, Any]]:
         )
 
     profile = SAMPLE_PROFILES[normalized]
-    SAMPLE_ASSETS_DIR.mkdir(parents=True, exist_ok=True)
-    asset_path = SAMPLE_ASSETS_DIR / f"{normalized}.png"
+    for candidate_dir in (SAMPLE_ASSETS_DIR, FALLBACK_SAMPLE_ASSETS_DIR):
+        asset_path = candidate_dir / f"{normalized}.png"
+        try:
+            if asset_path.is_file() and asset_path.stat().st_size > 1024:
+                return asset_path.read_bytes(), "image/png", copy.deepcopy(_build_fallback_extraction(profile))
+        except OSError:
+            continue
 
-    if asset_path.is_file() and asset_path.stat().st_size > 1024:
-        png_bytes = asset_path.read_bytes()
-    else:
-        png_bytes = _render_bill_png(profile)
-        tmp_path = SAMPLE_ASSETS_DIR / f".{normalized}.tmp.png"
-        tmp_path.write_bytes(png_bytes)
-        os.replace(tmp_path, asset_path)
+    png_bytes = _render_bill_png(profile)
+    if not _try_write_sample_cache(SAMPLE_ASSETS_DIR, normalized, png_bytes):
+        _try_write_sample_cache(FALLBACK_SAMPLE_ASSETS_DIR, normalized, png_bytes)
 
     return png_bytes, "image/png", copy.deepcopy(_build_fallback_extraction(profile))

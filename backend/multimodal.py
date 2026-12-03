@@ -17,9 +17,13 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import logging
+import math
 import re
+import struct
+import wave
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from llm_client import optimize_image_for_vision
@@ -35,6 +39,32 @@ from schemas import (
 )
 
 logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Audio Silence & Whisper Hallucination Guard Constants
+# ---------------------------------------------------------------------------
+
+MIN_AUDIO_BYTES: int = 800
+WAV_SILENCE_PEAK_THRESHOLD: float = 0.003
+WAV_SILENCE_RMS_THRESHOLD: float = 0.001
+WAV_NEAR_ZERO_RMS_THRESHOLD: float = 0.01
+TINY_AUDIO_DURATION_SEC: float = 1.5
+TINY_NON_WAV_BYTES: int = 12_000
+WHISPER_SILENCE_HALLUCINATIONS = frozenset(
+    {
+        "thank you",
+        "thank you.",
+        "thanks for watching",
+        "thanks for watching.",
+        "you",
+        "you.",
+        "mbc",
+        "mbc.",
+        "bye",
+        "bye.",
+        "...",
+    }
+)
 
 # ---------------------------------------------------------------------------
 # Static Prompts (Index 0 for Groq prompt caching)
@@ -263,6 +293,102 @@ def _is_urdu_or_roman_urdu(text: str) -> bool:
     )
     hits = sum(1 for token in roman_markers if token in lowered)
     return hits >= 2
+
+
+def _inspect_audio_silence(
+    audio_bytes: bytes,
+    filename: Optional[str] = None,
+) -> Tuple[bool, Optional[float]]:
+    """Validate audio length and WAV PCM energy; return (near_zero_or_tiny, duration_sec)."""
+    if len(audio_bytes) < MIN_AUDIO_BYTES:
+        raise ValueError("Audio clip too short. Please hold the mic and speak clearly.")
+
+    is_wav = (
+        len(audio_bytes) >= 12
+        and audio_bytes[:4] == b"RIFF"
+        and audio_bytes[8:12] == b"WAVE"
+    ) or (filename or "").strip().lower().endswith(".wav")
+
+    if not is_wav:
+        return len(audio_bytes) < TINY_NON_WAV_BYTES, None
+
+    try:
+        with wave.open(io.BytesIO(audio_bytes), "rb") as wf:
+            nframes = wf.getnframes()
+            framerate = wf.getframerate()
+            sampwidth = wf.getsampwidth()
+            if nframes <= 0 or framerate <= 0:
+                raise ValueError("No speech detected in audio clip. Please try again.")
+
+            duration_sec = nframes / float(framerate)
+            frames_to_read = min(nframes, framerate * 30)
+            raw_frames = wf.readframes(frames_to_read)
+    except wave.Error:
+        return len(audio_bytes) < TINY_NON_WAV_BYTES, None
+
+    if not raw_frames:
+        raise ValueError("No speech detected in audio clip. Please try again.")
+
+    peak = 0.0
+    sum_sq = 0.0
+    sample_count = 0
+
+    if sampwidth == 1:
+        sample_count = len(raw_frames)
+        for byte_val in raw_frames:
+            norm = abs((byte_val - 128) / 128.0)
+            if norm > peak:
+                peak = norm
+            sum_sq += norm * norm
+    elif sampwidth == 2:
+        sample_count = len(raw_frames) // 2
+        if sample_count > 0:
+            for (sample,) in struct.iter_unpack("<h", raw_frames[: sample_count * 2]):
+                norm = abs(sample) / 32768.0
+                if norm > peak:
+                    peak = norm
+                sum_sq += norm * norm
+    elif sampwidth == 3:
+        sample_count = len(raw_frames) // 3
+        for idx in range(0, sample_count * 3, 3):
+            b0, b1, b2 = raw_frames[idx], raw_frames[idx + 1], raw_frames[idx + 2]
+            val = b0 | (b1 << 8) | (b2 << 16)
+            if val & 0x800000:
+                val -= 0x1000000
+            norm = abs(val) / 8388608.0
+            if norm > peak:
+                peak = norm
+            sum_sq += norm * norm
+    elif sampwidth == 4:
+        sample_count = len(raw_frames) // 4
+        if sample_count > 0:
+            for (sample,) in struct.iter_unpack("<i", raw_frames[: sample_count * 4]):
+                norm = abs(sample) / 2147483648.0
+                if norm > peak:
+                    peak = norm
+                sum_sq += norm * norm
+    else:
+        return duration_sec < TINY_AUDIO_DURATION_SEC, duration_sec
+
+    if sample_count <= 0:
+        raise ValueError("No speech detected in audio clip. Please try again.")
+
+    rms = math.sqrt(sum_sq / sample_count)
+    if peak < WAV_SILENCE_PEAK_THRESHOLD or rms < WAV_SILENCE_RMS_THRESHOLD:
+        raise ValueError("No speech detected in audio clip. Please try again.")
+
+    near_zero_energy = (rms < WAV_NEAR_ZERO_RMS_THRESHOLD) or (duration_sec < TINY_AUDIO_DURATION_SEC)
+    return near_zero_energy, duration_sec
+
+
+def _is_whisper_silence_hallucination(transcript: str) -> bool:
+    """Detect classic Whisper hallucination phrases produced on near-silent clips."""
+    cleaned = re.sub(r"\s+", " ", (transcript or "").strip().lower())
+    stripped = cleaned.rstrip(".!?… ")
+    return (
+        cleaned in WHISPER_SILENCE_HALLUCINATIONS
+        or stripped in WHISPER_SILENCE_HALLUCINATIONS
+    )
 
 
 def _normalize_scenario_name(raw: str) -> Optional[str]:
@@ -619,19 +745,24 @@ def process_voice_command(
 
     # Step A: Speech-to-Text (Groq Whisper) or direct text input
     if audio_bytes is not None and len(audio_bytes) > 0:
+        near_zero_energy, _ = _inspect_audio_silence(audio_bytes, filename)
         transcribed = llm_client.transcribe_audio(
             audio_bytes=audio_bytes,
             filename=filename or "command.webm",
         )
         if transcribed and transcribed.strip():
-            transcript = transcribed.strip()
+            candidate = transcribed.strip()
+            if near_zero_energy and _is_whisper_silence_hallucination(candidate):
+                if text and text.strip():
+                    transcript = text.strip()
+                else:
+                    raise ValueError("No speech detected in audio clip. Please try again.")
+            else:
+                transcript = candidate
         elif text and text.strip():
             transcript = text.strip()
         else:
-            raise ValueError(
-                "No recognizable speech was transcribed from the audio upload. "
-                "Please speak clearly or provide a text command."
-            )
+            raise ValueError("No speech detected in audio clip. Please try again.")
     elif text and text.strip():
         transcript = text.strip()
     else:

@@ -1,7 +1,6 @@
 fastapi
 uvicorn[standard]
 groq
-google-genai
 firebase-admin
 pydantic
 python-dotenv

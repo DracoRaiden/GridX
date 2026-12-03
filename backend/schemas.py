@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field
 
 # 2026 Private Society Unit Economics (Exact Constants)
@@ -213,4 +213,4 @@ class VoiceCommandResponse(BaseModel):
     transcript: str
     action_taken: str
     reply: str
-    updated_guardrails: Dict[str, Any]
+    updated_guardrails: Dict[str, Union[float, int, str, bool]] = Field(default_factory=dict)
