@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, BatteryCharging, Cloud, House, Moon, Sun, ZoomIn, ZoomOut, Zap } from "lucide-react";
 import type { ActiveTrade, GridState, HousesState } from "@/types/grid";
 import { getSocietyNodes, timeOfDay, weatherFor } from "@/lib/societyNodes";
+import SolarHouse, { houseAnchors, type HouseVariant } from "@/components/SolarHouse";
 
 export type ZoomLevel = "house" | "neighborhood";
 
@@ -17,81 +18,31 @@ interface Props {
   onZoomLevelChange: (level: ZoomLevel) => void;
 }
 
+// House placement inside the 1000x440 stage (shared by the scene and the leader-line overlay).
+const HOUSE_OX = 470;
+const HOUSE_OY = 208;
+const HOUSE_S = 14;
+
 function IsometricHouse({ mode, nodeKind, storm, activeFlow }: { mode: string; nodeKind: string; storm: boolean; activeFlow: boolean }) {
   const night = mode === "night";
   const dusk = mode === "dusk";
-  const wall = night ? "#353943" : dusk ? "#f5d6b7" : "#f8fafc";
-  const sideWall = night ? "#272b33" : dusk ? "#c99571" : "#cbd5e1";
-  const roof = night ? "#202631" : "#475569";
-  const isMosque = nodeKind === "community";
-  const isCommercial = nodeKind === "consumer";
+  const variant: HouseVariant = nodeKind === "community" ? "community" : nodeKind === "consumer" ? "workshop" : "home";
   return (
-    <svg viewBox="0 0 900 440" className="absolute inset-0 h-full w-full" aria-label="Isometric home solar energy system">
+    <svg viewBox="0 0 1000 440" className="absolute inset-0 h-full w-full" aria-label="Isometric home solar energy system">
       <defs>
-        <linearGradient id="solis-sky" x1="0" x2="0" y1="0" y2="1"><stop stopColor={night ? "#0f172a" : dusk ? "#7c3f5b" : mode === "dawn" ? "#f6b88b" : "#8ed9ff"} /><stop offset="1" stopColor={night ? "#17212d" : dusk ? "#f2a66f" : mode === "dawn" ? "#ffe0ae" : "#e4f6ff"} /></linearGradient>
-        <linearGradient id="solis-ground" x1="0" x2="0" y1="0" y2="1"><stop stopColor={night ? "#26313c" : "#b9d7c6"} /><stop offset="1" stopColor={night ? "#1c252d" : "#e2ebdf"} /></linearGradient>
-        <linearGradient id="solis-roof" x1="0" x2="1" y1="0" y2="1"><stop stopColor={night ? "#303746" : "#64748b"} /><stop offset="1" stopColor={night ? "#171d27" : "#334155"} /></linearGradient>
-        <linearGradient id="solis-glass" x1="0" x2="1" y1="0" y2="1"><stop stopColor={night || dusk ? "#fbbf24" : "#bfdbfe"} /><stop offset="1" stopColor={night || dusk ? "#92400e" : "#60a5fa"} /></linearGradient>
-        <filter id="warm-glow"><feGaussianBlur stdDeviation="9" result="blur" /><feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
-        <clipPath id="solis-pv-roof"><path d="m307 197 109-55 103 55-109 57Z" /></clipPath>
+        <linearGradient id="solis-sky" x1="0" x2="0" y1="0" y2="1"><stop stopColor={night ? "#0b0f17" : dusk ? "#7c3f5b" : mode === "dawn" ? "#f6b88b" : "#9fd3f2"} /><stop offset="1" stopColor={night ? "#1a1f29" : dusk ? "#f2a66f" : mode === "dawn" ? "#ffe0ae" : "#eef6fb"} /></linearGradient>
+        <linearGradient id="solis-ground" x1="0" x2="0" y1="0" y2="1"><stop stopColor={night ? "#1c2420" : "#c9dccb"} /><stop offset="1" stopColor={night ? "#121715" : "#e9efe6"} /></linearGradient>
       </defs>
-      <rect width="900" height="440" fill="url(#solis-sky)" />
-      {night && <g fill="#fff7d6" opacity=".8"><circle cx="92" cy="58" r="1.5" /><circle cx="174" cy="104" r="1" /><circle cx="303" cy="53" r="1.5" /><circle cx="682" cy="64" r="1" /><circle cx="786" cy="117" r="1.5" /><circle cx="545" cy="39" r="1" /></g>}
-      <circle cx={night ? "748" : "735"} cy={night ? "68" : "78"} r={night ? "26" : "34"} fill={night ? "#f8e6bf" : dusk ? "#fb923c" : "#fde68a"} opacity=".9" />
-      {storm && <g className="slow-cloud" fill={night ? "#111827" : "#64748b"} opacity=".6"><ellipse cx="145" cy="85" rx="72" ry="25" /><ellipse cx="196" cy="82" rx="45" ry="31" /><ellipse cx="105" cy="88" rx="35" ry="24" /><ellipse cx="735" cy="126" rx="87" ry="27" /><ellipse cx="780" cy="119" rx="48" ry="34" /></g>}
-      <path d="M0 235 135 130l105 80 165-134 126 116 118-99 251 154v55H0Z" fill={night ? "#263449" : dusk ? "#916e78" : "#79a9a0"} opacity=".7" />
-      <path d="M0 258 190 185l105 71 160-85 119 74 148-94 178 113v38H0Z" fill={night ? "#1c2838" : dusk ? "#a78381" : "#61918a"} opacity=".76" />
-      <path d="M0 282h900v158H0Z" fill="url(#solis-ground)" />
-      <path d="m137 369 360-100 275 102-345 69Z" fill={night ? "#49515b" : "#d4d7d1"} opacity=".75" />
-      <path d="m250 210 184-94 197 94-184 102Z" fill="url(#solis-roof)" stroke={night ? "#64748b" : "#334155"} strokeWidth="5" />
-      <path d="m250 210 197 102v91L250 297Z" fill={wall} stroke={night ? "#475569" : "#94a3b8"} strokeWidth="3" />
-      <path d="m447 312 184-102v90L447 403Z" fill={sideWall} stroke={night ? "#475569" : "#94a3b8"} strokeWidth="3" />
-      {!isMosque && <>
-        <path d="m307 197 109-55 103 55-109 57Z" fill="#0c4a6e" stroke="#38bdf8" strokeWidth="3" />
-        <g clipPath="url(#solis-pv-roof)" fill="none" stroke="#7dd3fc" strokeWidth="1.5" opacity=".82">
-          <path d="m295 173 129 72m-112-85 129 72m-112-85 129 72m-112-85 129 72" />
-          <path d="m337 113 116 169m-87-184 116 169m-87-184 116 169m-87-184 116 169" />
-        </g>
-        <path d="m278 229 31 16v35l-31-16Z" fill="url(#solis-glass)" stroke="#dbeafe" strokeWidth="4" filter={night || dusk ? "url(#warm-glow)" : undefined} />
-        <path d="m329 256 32 17v36l-32-17Z" fill="url(#solis-glass)" stroke="#dbeafe" strokeWidth="4" filter={night || dusk ? "url(#warm-glow)" : undefined} />
-        <path d="m380 282 32 17v36l-32-17Z" fill="url(#solis-glass)" stroke="#dbeafe" strokeWidth="4" filter={night || dusk ? "url(#warm-glow)" : undefined} />
-        <path d="m285 234 0 30m7-27v31m44-5v31m8-27v31m43-4v31m8-27v31" stroke="#e0f2fe" strokeWidth="1.5" opacity=".72" />
-        <path d="m405 293 29 15v58l-29-15Z" fill={night || dusk ? "#713f24" : "#8b5e3c"} stroke={night ? "#d6a56f" : "#6b442d"} strokeWidth="3" />
-        <path d="m411 300 18 10v43l-18-10Z" fill="none" stroke={night || dusk ? "#fbbf24" : "#c89b72"} strokeWidth="2" />
-        <circle cx="426" cy="331" r="2" fill="#fbbf24" />
-        <path d="m400 359 38 20 18-10-39-21Z" fill={night ? "#475569" : "#94a3b8"} />
-        <path d="m475 286 39-22v44l-39 22Z" fill={night || dusk ? "#fbbf24" : "#93c5fd"} stroke="#e2e8f0" strokeWidth="4" filter={night || dusk ? "url(#warm-glow)" : undefined} />
-        <path d="m527 258 39-22v44l-39 22Z" fill={night || dusk ? "#fbbf24" : "#93c5fd"} stroke="#e2e8f0" strokeWidth="4" filter={night || dusk ? "url(#warm-glow)" : undefined} />
-        <path d="m489 289v34m-7-30v34m52-60v34m-7-30v34" stroke="#e0f2fe" strokeWidth="1.5" opacity=".72" />
-        <path d="m461 312 184-102" stroke={night ? "#64748b" : "#e2e8f0"} strokeWidth="5" />
-        <path d="m250 210 197 102" stroke={night ? "#64748b" : "#e2e8f0"} strokeWidth="5" />
-        <path d="m447 116 14-22 14 22m-14-22v22" fill={night ? "#475569" : "#94a3b8"} stroke={night ? "#64748b" : "#e2e8f0"} strokeWidth="3" />
-        <path d="m452 318 24-13v67l-24 13Z" fill={night ? "#17212d" : "#64748b"} stroke={night ? "#94a3b8" : "#cbd5e1"} strokeWidth="3" />
-        <path d="m458 327 12-6m-12 15 12-6m-12 15 12-6" stroke="#f97316" strokeWidth="2" />
-      </>}
-      {isMosque && <>
-        <path d="m286 281 160-84 150 77-150 83Z" fill={wall} stroke="#94a3b8" strokeWidth="3" />
-        <path d="m304 279 142-72 129 67-130 68Z" fill={roof} />
-        <path d="M386 219a60 48 0 0 1 120 0v18H386Z" fill="#fbbf24" stroke="#fde68a" strokeWidth="3" />
-        <path d="M441 196v-24m-10 9 10-10 10 10" fill="none" stroke="#f59e0b" strokeWidth="4" />
-        <path d="M329 277v62m234-61v54" stroke="#fbbf24" strokeWidth="7" />
-      </>}
-      {isCommercial && <>
-        <path d="m472 302 151-84v68l-151 84Z" fill="#0f172a" stroke="#38bdf8" strokeWidth="4" />
-        <path d="m490 311 111-62m-111 89 111-62m-111 89 111-62" stroke="#7dd3fc" strokeWidth="4" />
-        <text x="487" y="221" fill="#f97316" fontSize="16" fontWeight="bold">WORKSHOP</text>
-      </>}
-      {!isMosque && <>
-        <path d="m629 271 68 36v-94l-68-37Z" fill={night ? "#e2e8f0" : "#f8fafc"} stroke="#64748b" strokeWidth="3" />
-        <path d="m642 250 42 22v47l-42-22Z" fill="#1e293b" stroke="#f97316" strokeWidth="4" />
-        <circle cx="674" cy="270" r="4" fill="#fdba74" filter="url(#warm-glow)" />
-        <path d="m643 305 40 21v37l-40-21Z" fill="#334155" stroke="#cbd5e1" strokeWidth="3" />
-        <path d="m650 315 25 13m-25-3 25 13m-25-3 18 9" stroke="#34d399" strokeWidth="3" />
-        <path d="m632 253-10-5v39l19 10m-18 17 20 10" fill="none" stroke="#f97316" strokeWidth="3" className={activeFlow ? "conduit-flow" : ""} />
-      </>}
-      <path d="M0 392h900" stroke={night ? "#f59e0b" : "#94a3b8"} strokeWidth="5" opacity=".55" />
-      <path d="M160 384h128m73 0h90m240 0h104" stroke="#f8fafc" strokeWidth="4" strokeDasharray="20 18" opacity=".55" />
-      {activeFlow && <g fill="#f97316" filter="url(#warm-glow)"><circle cx="394" cy="167" r="5" /><circle cx="585" cy="298" r="5" /></g>}
+      <rect width="1000" height="440" fill="url(#solis-sky)" />
+      {night && <g fill="#fff7d6" opacity=".8"><circle cx="92" cy="58" r="1.5" /><circle cx="174" cy="104" r="1" /><circle cx="303" cy="43" r="1.5" /><circle cx="682" cy="54" r="1" /><circle cx="866" cy="117" r="1.5" /><circle cx="585" cy="29" r="1" /><circle cx="940" cy="40" r="1.2" /></g>}
+      <circle cx={night ? "850" : "835"} cy={night ? "62" : "70"} r={night ? "24" : "32"} fill={night ? "#f8e6bf" : dusk ? "#fb923c" : "#fde68a"} opacity=".9" />
+      {!night && <g fill="#fff" opacity=".7"><ellipse cx="150" cy="70" rx="60" ry="14" /><ellipse cx="190" cy="62" rx="34" ry="16" /><ellipse cx="760" cy="140" rx="70" ry="12" /></g>}
+      {storm && <g className="slow-cloud" fill={night ? "#111827" : "#64748b"} opacity=".6"><ellipse cx="145" cy="85" rx="72" ry="25" /><ellipse cx="196" cy="82" rx="45" ry="31" /><ellipse cx="105" cy="88" rx="35" ry="24" /><ellipse cx="815" cy="126" rx="87" ry="27" /><ellipse cx="860" cy="119" rx="48" ry="34" /></g>}
+      <path d="M0 245 150 140l117 80 183-134 140 116 131-99 279 164v40H0Z" fill={night ? "#1d2633" : dusk ? "#916e78" : "#a9c6c4"} opacity=".7" />
+      <path d="M0 268 211 195l117 71 178-85 132 74 164-94 198 113v34H0Z" fill={night ? "#161e28" : dusk ? "#a78381" : "#8db3ae"} opacity=".76" />
+      <path d="M0 290h1000v150H0Z" fill="url(#solis-ground)" />
+      <path d="M0 418h1000" stroke={night ? "#f59e0b" : "#94a3b8"} strokeWidth="4" opacity=".4" />
+      <SolarHouse ox={HOUSE_OX} oy={HOUSE_OY} s={HOUSE_S} mode={mode} idPrefix="stage" variant={variant} activeFlow={activeFlow} />
     </svg>
   );
 }
@@ -120,6 +71,11 @@ export default function HouseMicrogridStage({ grid, houses, trade, selectedNodeI
       ? trade.from === selected.id ? "Exporting @ Rs. 40" : "Importing @ Rs. 40"
       : solar > load ? "Exporting @ Rs. 40" : "Grid Backup @ Rs. 65";
   const kunda = grid.kunda_alert.detected;
+  const anchors = houseAnchors(HOUSE_OX, HOUSE_OY, HOUSE_S);
+  const pvLeader = `M215 112H${anchors.panels[0].toFixed(0)}V${anchors.panels[1].toFixed(0)}`;
+  const loadLeader = `M790 128H${anchors.load[0].toFixed(0)}V${anchors.load[1].toFixed(0)}`;
+  const batteryLeader = `M215 372H${anchors.battery[0].toFixed(0)}V${anchors.battery[1].toFixed(0)}`;
+  const gridLeader = `M790 372H${anchors.meter[0].toFixed(0)}V${anchors.meter[1].toFixed(0)}`;
 
   return (
     <section className="solis-card">
@@ -141,14 +97,15 @@ export default function HouseMicrogridStage({ grid, houses, trade, selectedNodeI
           <div className="absolute right-4 top-4 z-10 flex items-center gap-1 rounded-full border border-white/30 bg-slate-950/30 px-2.5 py-1 text-[9px] text-white backdrop-blur"><Cloud className="h-3 w-3" />{grid.active_scenario === "CLOUD_DROP" ? "Cloud Drop • -60% yield" : "Sector C • Clear skies"}</div>
           <IsometricHouse mode={mode} nodeKind={selected.kind} storm={grid.active_scenario === "CLOUD_DROP"} activeFlow={solar > 0 || activeTrade} />
           <svg viewBox="0 0 1000 440" className="pointer-events-none absolute inset-0 h-full w-full">
-            <path d="M282 115h100v76" fill="none" stroke="#f97316" strokeWidth="2" strokeDasharray="3 7" className={solar > 0 ? "conduit-flow" : ""} />
-            <path d="M500 100v76h36" fill="none" stroke="#06b6d4" strokeWidth="2" strokeDasharray="3 7" />
-            <path d="M252 375h150v-66" fill="none" stroke="#10b981" strokeWidth="2" strokeDasharray="3 7" className={batteryFlow !== 0 ? "conduit-flow" : ""} />
-            <path d="M745 376h-120v-80" fill="none" stroke={kunda ? "#ef4444" : "#10b981"} strokeWidth="2" strokeDasharray="3 7" className={kunda ? "alert-pulse" : gridFlow > 0 || activeTrade ? "conduit-flow" : ""} />
-            {solar > 0 && <circle r="5" fill="#f97316" className="orb-travel"><animateMotion dur="2.4s" repeatCount="indefinite" path="M282 115h100v76" /></circle>}
+            <path d={pvLeader} fill="none" stroke="#f97316" strokeWidth="1.5" strokeDasharray="3 6" className={solar > 0 ? "conduit-flow" : ""} />
+            <path d={loadLeader} fill="none" stroke="#06b6d4" strokeWidth="1.5" strokeDasharray="3 6" />
+            <path d={batteryLeader} fill="none" stroke="#10b981" strokeWidth="1.5" strokeDasharray="3 6" className={batteryFlow !== 0 ? "conduit-flow" : ""} />
+            <path d={gridLeader} fill="none" stroke={kunda ? "#ef4444" : "#10b981"} strokeWidth="1.5" strokeDasharray="3 6" className={kunda ? "alert-pulse" : gridFlow > 0 || activeTrade ? "conduit-flow" : ""} />
+            {[anchors.panels, anchors.load, anchors.battery, anchors.meter].map(([x, y], i) => <circle key={i} cx={x} cy={y} r="3.5" fill="#fff" stroke={["#f97316", "#06b6d4", "#10b981", kunda ? "#ef4444" : "#10b981"][i]} strokeWidth="2" />)}
+            {solar > 0 && !isMasjid && <circle r="4" fill="#f97316" className="orb-travel"><animateMotion dur="2.4s" repeatCount="indefinite" path={pvLeader} /></circle>}
           </svg>
           <Callout className="left-[3%] top-[8%]" label="PV GENERATION" value={`${solar.toFixed(2)} kW`} detail={solar > 0 ? "Rs. 30.50/kWh seller net" : "Solar standby"} />
-          <Callout className="left-[42%] top-[6%]" label="LIVE LOAD" value={`${load.toFixed(2)} kW`} detail={isMasjid ? "Community load estimate" : "Household consumption"} color="text-cyan-500" />
+          <Callout className="right-[3%] top-[15%]" label="LIVE LOAD" value={`${load.toFixed(2)} kW`} detail={isMasjid ? "Community load estimate" : "Household consumption"} color="text-cyan-500" />
           <Callout className="bottom-[7%] left-[3%]" label={`BATTERY ${battery.toFixed(0)}%`} value={`${Math.abs(batteryFlow).toFixed(2)} kW`} detail={`${batteryFlow > 0 ? "Charging" : batteryFlow < 0 ? "Discharging" : "Standby"} • Min ${isLiveA ? houses.house_a.min_battery_guardrail.toFixed(0) : "20"}%`} color="text-emerald-500" />
           <Callout className="bottom-[7%] right-[3%]" label="P2P / SOCIETY GRID" value={`${gridFlow.toFixed(2)} kW`} detail={flowLabel} color={kunda ? "text-red-500" : "text-orange-500"} />
           <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/20 bg-slate-950/55 px-3 py-1.5 text-[9px] text-white backdrop-blur"><Zap className="h-3 w-3 text-orange-400" />{isMasjid ? `${houses.masjid.total_donated_kwh.toFixed(1)} kWh charity received` : activeTrade ? `${trade.kwh.toFixed(1)} kWh @ Rs. ${trade.clearing_price_pkr.toFixed(2)}/kWh P2P` : "PV → Inverter → Smart Meter → Society Grid"}</div>

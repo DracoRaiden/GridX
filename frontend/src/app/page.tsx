@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowDown, ArrowRight, Bot, Building2, House, ShieldCheck, Sun, Zap } from "lucide-react";
+import SolarHouse from "@/components/SolarHouse";
 
 type SceneMode = "day" | "sunset" | "night";
 
@@ -13,10 +14,7 @@ function SolarVillaScene({ mode }: { mode: SceneMode }) {
     <svg viewBox="0 0 1000 680" className="absolute inset-0 h-full w-full" aria-label="Illustration of a solar-powered home in a mountain neighborhood">
       <defs>
         <linearGradient id="landing-sky" x1="0" x2="0" y1="0" y2="1"><stop stopColor={night ? "#0b1321" : dusk ? "#542d58" : "#62b9e8"} /><stop offset="1" stopColor={night ? "#263549" : dusk ? "#f59e0b" : "#d4f1ff"} /></linearGradient>
-        <linearGradient id="landing-house" x1="0" x2="0" y1="0" y2="1"><stop stopColor={night ? "#39414c" : "#ffffff"} /><stop offset="1" stopColor={night ? "#222a35" : dusk ? "#f6dfc9" : "#dce7ed"} /></linearGradient>
         <linearGradient id="landing-ground" x1="0" x2="0" y1="0" y2="1"><stop stopColor={night ? "#202b2a" : "#8fae8d"} /><stop offset="1" stopColor={night ? "#111a1b" : "#d6dcc4"} /></linearGradient>
-        <clipPath id="landing-pv-roof"><path d="m291 341 202-114 188 103-202 114Z" /></clipPath>
-        <filter id="window-glow"><feGaussianBlur stdDeviation="11" result="blur" /><feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
       </defs>
       <rect width="1000" height="680" fill="url(#landing-sky)" />
       {night && <g fill="#f8fafc" opacity=".8"><circle cx="92" cy="85" r="2" /><circle cx="205" cy="127" r="1.5" /><circle cx="366" cy="68" r="2" /><circle cx="612" cy="102" r="1.5" /><circle cx="842" cy="67" r="2" /><circle cx="925" cy="161" r="1.2" /><circle cx="738" cy="199" r="1.5" /></g>}
@@ -27,35 +25,8 @@ function SolarVillaScene({ mode }: { mode: SceneMode }) {
       <g opacity={night ? ".8" : ".95"} fill={night ? "#18251f" : "#315c48"}>
         {[74,135,864,927].map((x, i) => <g key={x} transform={`translate(${x} ${i % 2 ? 300 : 320})`}><path d="M0 125 35 45 70 125Zm4-36L35 18l31 71ZM28 122h14v45H28Z" /></g>)}
       </g>
-      <path d="m244 369 251-142 264 143-257 141Z" fill={night ? "#202835" : "#334155"} stroke={night ? "#64748b" : "#f8fafc"} strokeWidth="5" />
-      <path d="m244 369 258 142v161L244 520Z" fill="url(#landing-house)" stroke={night ? "#64748b" : "#f8fafc"} strokeWidth="4" />
-      <path d="m502 511 257-141v155L502 672Z" fill={night ? "#252d38" : dusk ? "#d5bba5" : "#cbd5df"} stroke={night ? "#64748b" : "#94a3b8"} strokeWidth="4" />
-      <path d="m291 341 202-114 188 103-202 114Z" fill="#0c4a6e" stroke="#38bdf8" strokeWidth="4" />
-      <g clipPath="url(#landing-pv-roof)" fill="none" stroke="#7dd3fc" strokeWidth="2" opacity=".84">
-        <path d="m276 313 224 123m-205-136 224 123m-205-136 224 123m-205-136 224 123" />
-        <path d="m346 272 155 201m-111-226 155 201m-111-226 155 201m-111-226 155 201" />
-      </g>
-      <path d="m266 355 238 131" stroke={night ? "#7c8797" : "#f8fafc"} strokeWidth="7" />
-      <path d="m493 227 24-37 25 36m-25-36v36" fill={night ? "#475569" : "#94a3b8"} stroke={night ? "#64748b" : "#f8fafc"} strokeWidth="4" />
-      <path d="m277 389 46 25v59l-46-25Z" fill={night || dusk ? "#fbbf24" : "#93c5fd"} stroke="#f8fafc" strokeWidth="5" filter={night || dusk ? "url(#window-glow)" : undefined} />
-      <path d="m341 424 47 26v61l-47-26Z" fill={night || dusk ? "#fbbf24" : "#93c5fd"} stroke="#f8fafc" strokeWidth="5" filter={night || dusk ? "url(#window-glow)" : undefined} />
-      <path d="m399 456 44 24v61l-44-24Z" fill={night || dusk ? "#fbbf24" : "#93c5fd"} stroke="#f8fafc" strokeWidth="5" filter={night || dusk ? "url(#window-glow)" : undefined} />
-      <path d="m290 396 0 42m8-38v42m52 27v42m9-37v42m48-5v42m8-38v42" stroke="#e0f2fe" strokeWidth="2" opacity=".8" />
-      <path d="m444 477 42 23v91l-42-23Z" fill={night || dusk ? "#713f24" : "#8b5e3c"} stroke={night ? "#d6a56f" : "#6b442d"} strokeWidth="4" />
-      <path d="m451 487 28 15v70l-28-15Z" fill="none" stroke={night || dusk ? "#fbbf24" : "#c89b72"} strokeWidth="3" />
-      <circle cx="471" cy="544" r="3" fill="#fbbf24" />
-      <path d="m436 578 55 31 16-9-56-31Z" fill={night ? "#475569" : "#94a3b8"} />
-      <path d="m555 488 59-33v69l-59 33Z" fill={night || dusk ? "#fbbf24" : "#93c5fd"} stroke="#f8fafc" strokeWidth="5" filter={night || dusk ? "url(#window-glow)" : undefined} />
-      <path d="m638 443 60-33v70l-60 33Z" fill={night || dusk ? "#fbbf24" : "#93c5fd"} stroke="#f8fafc" strokeWidth="5" filter={night || dusk ? "url(#window-glow)" : undefined} />
-      <path d="m574 485 0 58m-9-54v59m83-98v58m-9-54v58" stroke="#e0f2fe" strokeWidth="2" opacity=".8" />
-      <path d="m705 490 82 43v-98l-82-44Z" fill={night ? "#f8fafc" : "#fff"} stroke="#64748b" strokeWidth="4" />
-      <rect x="720" y="461" width="50" height="48" rx="5" fill="#1e293b" stroke="#f97316" strokeWidth="4" />
-      <circle cx="755" cy="475" r="5" fill="#fdba74" filter="url(#window-glow)" />
-      <rect x="721" y="514" width="48" height="48" rx="5" fill="#334155" stroke="#cbd5e1" strokeWidth="3" />
-      <path d="M731 527h28m-28 10h28m-28 10h20" stroke="#34d399" strokeWidth="3" />
-      <path d="m179 657 370-105 360 112-366 16Z" fill={night ? "#46515c" : "#c5c6bd"} opacity=".75" />
-      <path d="m495 369 264 143" stroke={night ? "#64748b" : "#e2e8f0"} strokeWidth="7" />
-      <path d="M0 642h1000" stroke={night ? "#f59e0b" : "#f8fafc"} strokeWidth="5" opacity=".55" />
+      <SolarHouse ox={448} oy={336} s={22} mode={mode} idPrefix="landing" activeFlow={!night} />
+      <path d="M0 668h1000" stroke={night ? "#f59e0b" : "#f8fafc"} strokeWidth="5" opacity=".55" />
     </svg>
   );
 }
