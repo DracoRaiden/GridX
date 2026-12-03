@@ -19,6 +19,22 @@ Open [http://localhost:3000](http://localhost:3000). Without Firebase values,
 the dashboard uses baseline demo telemetry. Without the backend, API actions
 show an error notification but the pages remain usable.
 
+## Dashboard workspaces
+
+- The landing page offers instant Society Admin and Resident entry. The admin
+  opens the Sector C neighborhood map; the resident opens House 14-A.
+- The dashboard sidebar switches among Microgrid Overview, Society Nodes &
+  Devices, Agent Ops & O&M, and Bill Audit & Urdu AI without unmounting the
+  simulation controls or Firebase listeners.
+- The overview supports light/dark themes, house/neighborhood zoom, and
+  inspect-and-zoom from the node directory. House 14-A, Plaza Shop 4-B, and
+  Jamia Masjid are live contract nodes. The three additional houses are
+  clearly labeled neighbor-demo data derived from simulation time and solar
+  telemetry, not additional Firebase records.
+- The inline solar-house illustration transitions between dawn, day, dusk,
+  and night using `grid.sim_time`; the landing scene cycles lighting and also
+  has manual Day / Sunset / Night previews.
+
 ## Connect Firebase Realtime Database
 
 1. In the [Firebase Console](https://console.firebase.google.com/), create or

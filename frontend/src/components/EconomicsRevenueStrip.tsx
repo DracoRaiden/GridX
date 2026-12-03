@@ -11,10 +11,10 @@ export default function EconomicsRevenueStrip({ metrics }: { metrics: SocietyMet
   return (
     <section className="space-y-3">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{cards.map(({ label, value, sub, icon: Icon, color }) => (
-        <div key={label} className="rounded-xl border border-slate-800/80 bg-slate-900/70 p-4"><div className="flex items-center justify-between"><p className="text-[10px] text-slate-500">{label}</p><Icon className={`h-4 w-4 ${color}`} /></div><p className="mt-2 font-mono text-lg font-bold text-white">{value}</p><p className="mt-1 text-[9px] text-slate-500">{sub}</p></div>
+        <div key={label} className="solis-card p-4"><div className="flex items-center justify-between"><p className="text-[10px] solis-muted">{label}</p><Icon className={`h-4 w-4 ${color}`} /></div><p className="mt-2 font-mono text-lg font-bold">{value}</p><p className="mt-1 text-[9px] solis-muted">{sub}</p></div>
       ))}</div>
-      <div className="overflow-hidden rounded-xl border border-slate-800">
-        <div className="flex h-10 text-[10px] font-bold"><div className="flex w-[76.25%] items-center px-3 bg-emerald-500 text-slate-950">Rs. 30.50 Seller</div><div className="flex w-[20%] items-center px-3 bg-sky-500 text-slate-950">Rs. 8 Society</div><div className="flex w-[3.75%] min-w-10 items-center justify-center bg-violet-500 text-white" title="Rs. 1.50 Echo-Grid">1.5</div></div>
+      <div className="overflow-hidden rounded-xl border" style={{ borderColor: "var(--solis-border)" }}>
+        <div className="flex h-10 text-[10px] font-bold"><div className="flex w-[76.25%] items-center bg-emerald-500 px-3 text-slate-950">Rs. 30.50 Seller</div><div className="flex w-[20%] items-center bg-cyan-500 px-3 text-slate-950">Rs. 8 Society</div><div className="flex w-[3.75%] min-w-10 items-center justify-center bg-orange-500 text-white" title="Rs. 1.50 Echo-Grid">1.5</div></div>
       </div>
     </section>
   );

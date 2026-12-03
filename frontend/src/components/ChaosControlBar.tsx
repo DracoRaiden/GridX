@@ -20,13 +20,13 @@ export default function ChaosControlBar({ active, notify }: { active: ActiveScen
     finally { setLoading(null); }
   };
   return (
-    <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
+    <div className="grid grid-cols-2 gap-2 xl:grid-cols-5">
       {items.map(({ type, title, sub, icon: Icon, cls }) => (
-        <button key={type} onClick={() => run(type)} disabled={loading !== null} className={`flex items-center gap-2 rounded-xl border bg-slate-900/70 px-3 py-2.5 text-left transition ${cls} ${active === type ? "ring-1 ring-current" : "hover:bg-slate-900"}`}>
-          <Icon className={`h-4 w-4 shrink-0 ${loading === type ? "animate-pulse" : ""}`} /><div><p className="text-xs font-bold">{title}</p><p className="text-[9px] text-slate-500">{sub}</p></div>
+        <button key={type} onClick={() => run(type)} disabled={loading !== null} className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition ${cls} ${active === type ? "ring-1 ring-current" : "hover:bg-orange-500/[.04]"}`} style={{ background: "var(--solis-panel)", borderColor: active === type ? undefined : "var(--solis-border)" }}>
+          <Icon className={`h-4 w-4 shrink-0 ${loading === type ? "animate-spin" : ""}`} /><div><p className="text-xs font-bold">{title}</p><p className="text-[9px] solis-muted">{sub}</p></div>
         </button>
       ))}
-      <button onClick={() => run("CLEAR")} disabled={loading !== null} className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold ${active === "NONE" ? "border-slate-600 text-slate-300" : "border-slate-800 text-slate-500 hover:text-white"}`}><Trash2 className="h-4 w-4" />Clear Scenario</button>
+      <button onClick={() => run("CLEAR")} disabled={loading !== null} className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold solis-muted hover:border-orange-500/40 hover:text-orange-500`} style={{ background: "var(--solis-panel)", borderColor: active === "NONE" ? "#f97316" : "var(--solis-border)" }}><Trash2 className="h-4 w-4" />Clear Scenario</button>
     </div>
   );
 }

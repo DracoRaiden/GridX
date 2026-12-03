@@ -1,8 +1,14 @@
 @import "tailwindcss";
 
 :root {
-  --background: #020617;
+  --background: #111315;
   --foreground: #f8fafc;
+  --solis-canvas: #111315;
+  --solis-sidebar: #181a1f;
+  --solis-panel: #1d2026;
+  --solis-border: #2a2e37;
+  --solis-text: #f8fafc;
+  --solis-muted: #94a3b8;
 }
 
 @theme inline {
@@ -10,6 +16,17 @@
   --color-foreground: var(--foreground);
   --font-sans: var(--font-inter);
   --font-mono: var(--font-jetbrains);
+}
+
+[data-theme="light"] {
+  --background: #f4f6f9;
+  --foreground: #0f172a;
+  --solis-canvas: #f4f6f9;
+  --solis-sidebar: #ffffff;
+  --solis-panel: #ffffff;
+  --solis-border: #e5e9f0;
+  --solis-text: #0f172a;
+  --solis-muted: #64748b;
 }
 
 @keyframes flowDash {
@@ -26,18 +43,93 @@
   35% { box-shadow: 0 0 0 3px rgba(52, 211, 153, .28); }
 }
 
+@keyframes conduitFlow {
+  to { stroke-dashoffset: -30; }
+}
+
+@keyframes slowCloud {
+  from { transform: translateX(-8%); }
+  to { transform: translateX(108%); }
+}
+
+@keyframes orbTravel {
+  from { offset-distance: 0%; opacity: 0; }
+  15%, 85% { opacity: 1; }
+  to { offset-distance: 100%; opacity: 0; }
+}
+
+@keyframes stageZoomIn {
+  from { opacity: .65; transform: scale(1.025); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes stageZoomOut {
+  from { opacity: .65; transform: scale(.975); }
+  to { opacity: 1; transform: scale(1); }
+}
+
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
 body {
   margin: 0;
-  background: #020617;
-  color: #f8fafc;
+  background: var(--background);
+  color: var(--foreground);
   font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 }
 .font-mono { font-family: var(--font-jetbrains), ui-monospace, monospace; }
 .flow-dash { stroke-dasharray: 8 10; animation: flowDash .9s linear infinite; }
 .alert-pulse { animation: alertPulse 1.25s ease-in-out infinite; }
 .highlight-ring { animation: highlightRing 1.8s ease-out; }
+.conduit-flow { stroke-dasharray: 5 10; animation: conduitFlow 1.2s linear infinite; }
+.slow-cloud { animation: slowCloud 24s linear infinite; }
+.orb-travel { animation: orbTravel 2.4s linear infinite; }
+.stage-house-view { animation: stageZoomIn .45s ease-out both; }
+.stage-neighborhood-view { animation: stageZoomOut .45s ease-out both; }
+
+.solis-app { min-height: 100vh; background: var(--solis-canvas); color: var(--solis-text); }
+.solis-sidebar { background: var(--solis-sidebar); border-color: var(--solis-border); }
+.solis-panel { background: var(--solis-panel); border-color: var(--solis-border); }
+.solis-card {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--solis-border);
+  border-radius: 1rem;
+  background-color: var(--solis-panel);
+  color: var(--solis-text);
+  background-image: radial-gradient(rgba(148, 163, 184, .11) 1px, transparent 1px);
+  background-position: top left;
+  background-size: 10px 10px;
+  background-repeat: no-repeat;
+}
+[data-theme="light"] .solis-card { box-shadow: 0 8px 24px -12px rgba(15, 23, 42, .08); }
+.solis-muted { color: var(--solis-muted); }
+.solis-subtle { background: color-mix(in srgb, var(--solis-panel) 84%, var(--solis-canvas)); }
+.solis-input {
+  border: 1px solid var(--solis-border);
+  background: var(--solis-canvas);
+  color: var(--solis-text);
+}
+.solis-input::placeholder { color: var(--solis-muted); }
+.solis-action {
+  border: 1px solid rgba(249, 115, 22, .45);
+  background: rgba(249, 115, 22, .1);
+  color: #f97316;
+}
+.solis-action:hover { background: rgba(249, 115, 22, .18); }
+.solis-accent { color: #f97316; }
+.solis-tooltip { color: var(--solis-muted); }
+
+@media (max-width: 640px) {
+  .solis-sidebar-shell:not([data-collapsed="true"]) { width: 68px; }
+  .solis-sidebar-shell:not([data-collapsed="true"]) > a:first-child > span:last-child,
+  .solis-sidebar-shell:not([data-collapsed="true"]) nav > p,
+  .solis-sidebar-shell:not([data-collapsed="true"]) nav button > span,
+  .solis-sidebar-shell:not([data-collapsed="true"]) > div:last-child a > span,
+  .solis-sidebar-shell:not([data-collapsed="true"]) > div:last-child button > span { display: none; }
+  .solis-sidebar-shell:not([data-collapsed="true"]) nav button,
+  .solis-sidebar-shell:not([data-collapsed="true"]) > div:last-child a,
+  .solis-sidebar-shell:not([data-collapsed="true"]) > div:last-child button { justify-content: center; }
+}
 
 * { scrollbar-width: thin; scrollbar-color: #334155 #0f172a; }
 *::-webkit-scrollbar { width: 8px; height: 8px; }
