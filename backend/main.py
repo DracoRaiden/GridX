@@ -14,19 +14,25 @@ from fastapi.middleware.cors import CORSMiddleware
 def _load_startup_env() -> None:
     backend_dir = Path(__file__).resolve().parent
     repo_root = backend_dir.parent
+    loaded_any = False
     for env_path in (backend_dir / ".env", repo_root / ".env"):
         if env_path.is_file():
             load_dotenv(dotenv_path=env_path, override=False)
-            return
-    load_dotenv()
+            loaded_any = True
+    if not loaded_any:
+        load_dotenv()
 
 
 _load_startup_env()
 
 from firebase_manager import firebase_manager  # noqa: E402
+from llm_client import llm_client  # noqa: E402
 from orchestrator import MicrogridOrchestrator  # noqa: E402
 from schemas import (  # noqa: E402
+    ActiveTrade,
+    AgentLog,
     BillAuditResponse,
+    FirebaseRootState,
     HealthResponse,
     RecommendedGuardrails,
     ScenarioRequest,
@@ -36,6 +42,7 @@ from schemas import (  # noqa: E402
     SimTickRequest,
     SimTickResponse,
     VoiceCommandResponse,
+    build_initial_firebase_state,
 )
 
 app = FastAPI(
@@ -55,7 +62,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-orchestrator = MicrogridOrchestrator(manager=firebase_manager)
+orchestrator = MicrogridOrchestrator(manager=firebase_manager, llm=llm_client)
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -64,22 +71,81 @@ def health() -> HealthResponse:
         status="ok",
         service="echogrid-api",
         firebase_connected=firebase_manager.connected,
+        llm_provider="groq",
+        groq_configured=bool(os.getenv("GROQ_API_KEY")),
+        llm_metrics=llm_client.get_metrics(),
     )
 
 
 @app.post("/api/sim/reset", response_model=SimResetResponse, response_model_by_alias=True)
 def sim_reset(_: SimResetRequest = Body(default_factory=SimResetRequest)) -> SimResetResponse:
-    return orchestrator.reset()
+    initial_dict = build_initial_firebase_state().model_dump(by_alias=True)
+    initial_dict["grid"]["active_scenario"] = "NONE"
+    initial_dict["grid"]["kunda_alert"] = {
+        "detected": False,
+        "leak_kw": 0.0,
+        "isolated_node": None,
+        "explanation": "",
+    }
+    fresh_dict = firebase_manager.reset_state(initial_dict)
+    validated_state = FirebaseRootState.model_validate(fresh_dict)
+    return SimResetResponse(
+        status="reset",
+        sim_time=validated_state.grid.sim_time,
+        state=validated_state,
+    )
 
 
 @app.post("/api/sim/tick", response_model=SimTickResponse, response_model_by_alias=True)
 def sim_tick(payload: SimTickRequest = Body(default_factory=SimTickRequest)) -> SimTickResponse:
-    return orchestrator.tick(step_delta=payload.step_delta)
+    current_state = firebase_manager.get_state()
+    updated_state, log_events = orchestrator.run_tick(current_state, payload.step_delta)
+    firebase_manager.update_state(updated_state)
+
+    logs_added = []
+    for event in log_events:
+        firebase_manager.append_log(
+            event["time"],
+            event["agent"],
+            event["action"],
+            event["message"],
+        )
+        logs_added.append(AgentLog(**event))
+
+    return SimTickResponse(
+        status="ok",
+        sim_time=updated_state["grid"]["sim_time"],
+        step_index=updated_state["grid"]["step_index"],
+        active_trade=ActiveTrade.model_validate(updated_state["active_trade"]),
+        logs_added=logs_added,
+    )
 
 
 @app.post("/api/sim/scenario", response_model=ScenarioResponse)
 def sim_scenario(payload: ScenarioRequest) -> ScenarioResponse:
-    return orchestrator.trigger_scenario(payload.type)
+    current_state = firebase_manager.get_state()
+    updated_state, log_events = orchestrator.run_scenario(current_state, payload.type)
+    firebase_manager.update_state(updated_state)
+
+    for event in log_events:
+        firebase_manager.append_log(
+            event["time"],
+            event["agent"],
+            event["action"],
+            event["message"],
+        )
+
+    active_scenario = updated_state["grid"]["active_scenario"]
+    summary_msg = (
+        log_events[-1]["message"]
+        if log_events
+        else f"Scenario '{payload.type}' injected."
+    )
+    return ScenarioResponse(
+        status="ok",
+        active_scenario=active_scenario,
+        message=summary_msg,
+    )
 
 
 @app.post("/api/agent/bill-scan", response_model=BillAuditResponse)

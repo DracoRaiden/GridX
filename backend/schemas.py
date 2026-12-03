@@ -136,6 +136,9 @@ class HealthResponse(BaseModel):
     status: str = "ok"
     service: str = "echogrid-api"
     firebase_connected: bool = False
+    llm_provider: str = "groq"
+    groq_configured: bool = False
+    llm_metrics: Dict[str, Any] = Field(default_factory=dict)
 
 
 class SimResetRequest(BaseModel):
