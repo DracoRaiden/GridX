@@ -135,6 +135,7 @@ def build_initial_firebase_state() -> FirebaseRootState:
 class HealthResponse(BaseModel):
     status: str = "ok"
     service: str = "echogrid-api"
+    firebase_connected: bool = False
 
 
 class SimResetRequest(BaseModel):

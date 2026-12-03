@@ -3,14 +3,29 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Optional
 
 from dotenv import load_dotenv
 from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
-from orchestrator import MicrogridOrchestrator
-from schemas import (
+
+def _load_startup_env() -> None:
+    backend_dir = Path(__file__).resolve().parent
+    repo_root = backend_dir.parent
+    for env_path in (backend_dir / ".env", repo_root / ".env"):
+        if env_path.is_file():
+            load_dotenv(dotenv_path=env_path, override=False)
+            return
+    load_dotenv()
+
+
+_load_startup_env()
+
+from firebase_manager import firebase_manager  # noqa: E402
+from orchestrator import MicrogridOrchestrator  # noqa: E402
+from schemas import (  # noqa: E402
     BillAuditResponse,
     HealthResponse,
     RecommendedGuardrails,
@@ -22,8 +37,6 @@ from schemas import (
     SimTickResponse,
     VoiceCommandResponse,
 )
-
-load_dotenv()
 
 app = FastAPI(
     title="Echo-Grid API",
@@ -42,12 +55,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-orchestrator = MicrogridOrchestrator()
+orchestrator = MicrogridOrchestrator(manager=firebase_manager)
 
 
 @app.get("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
-    return HealthResponse(status="ok", service="echogrid-api")
+    return HealthResponse(
+        status="ok",
+        service="echogrid-api",
+        firebase_connected=firebase_manager.connected,
+    )
 
 
 @app.post("/api/sim/reset", response_model=SimResetResponse, response_model_by_alias=True)
@@ -56,7 +73,7 @@ def sim_reset(_: SimResetRequest = Body(default_factory=SimResetRequest)) -> Sim
 
 
 @app.post("/api/sim/tick", response_model=SimTickResponse, response_model_by_alias=True)
-def sim_tick(payload: SimTickRequest) -> SimTickResponse:
+def sim_tick(payload: SimTickRequest = Body(default_factory=SimTickRequest)) -> SimTickResponse:
     return orchestrator.tick(step_delta=payload.step_delta)
 
 

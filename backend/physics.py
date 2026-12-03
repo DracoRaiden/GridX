@@ -1,0 +1,390 @@
+"""Deterministic microgrid physics and zero-leak accounting engine for Echo-Grid.
+
+All power measurements are strictly in kW and energy quantities in kWh
+(1 step = 0.5 hours). Every P2P clearing split reconciles to the exact paisa.
+"""
+
+from __future__ import annotations
+
+import copy
+from typing import Any, Dict, List, Optional, Tuple
+
+from generate_data import get_step_profile
+
+# --- Exact Constants (Single Source) ---
+STEP_HOURS: float = 0.5
+HOUSE_A_BATTERY_KWH: float = 15.0
+HOUSE_B_BATTERY_KWH: float = 10.0
+TRANSFORMER_RATED_KW: float = 10.0
+TRANSFORMER_CAP_PCT: float = 80.0
+CO2_KG_PER_KWH: float = 0.52
+
+P2P_CLEARING_PKR: float = 40.0
+SELLER_NET_PKR: float = 30.5
+SOCIETY_FEE_PKR: float = 8.0
+PLATFORM_FEE_PKR: float = 1.5
+SOLAR_EXPORT_PKR: float = 11.0
+KUNDA_THRESHOLD_KW: float = 0.5
+
+assert round(SELLER_NET_PKR + SOCIETY_FEE_PKR + PLATFORM_FEE_PKR, 2) == P2P_CLEARING_PKR
+
+
+def compute_clearing_split(clearing_price: float) -> Tuple[float, float, float, float]:
+    """Return (effective_clearing_pkr, seller_net_pkr, society_fee_pkr, platform_fee_pkr)."""
+    requested = round(float(clearing_price), 2)
+    if requested == P2P_CLEARING_PKR:
+        return P2P_CLEARING_PKR, SELLER_NET_PKR, SOCIETY_FEE_PKR, PLATFORM_FEE_PKR
+
+    min_viable = round(SOLAR_EXPORT_PKR + SOCIETY_FEE_PKR + PLATFORM_FEE_PKR, 2)
+    effective = round(max(min_viable, requested), 2)
+    society_fee = SOCIETY_FEE_PKR
+    platform_fee = PLATFORM_FEE_PKR
+    seller_net = round(max(SOLAR_EXPORT_PKR, effective - society_fee - platform_fee), 2)
+    assert round(seller_net + society_fee + platform_fee, 2) == effective
+    return effective, seller_net, society_fee, platform_fee
+
+
+def apply_scenario_modifiers(profile: Dict[str, Any], active_scenario: str) -> Tuple[Dict[str, Any], float]:
+    """Apply live scenario overrides to a 30-minute profile and return (profile, injected_leak_kw)."""
+    modified = copy.deepcopy(profile)
+    scenario = (active_scenario or "NONE").strip().upper()
+    injected_leak_kw = 0.0
+
+    if scenario == "CLOUD_DROP":
+        modified["house_a_solar_kw"] = round(float(modified.get("house_a_solar_kw", 0.0)) * 0.35, 3)
+    elif scenario == "PEAK_SPIKE":
+        modified["wapda_tariff_pkr"] = 65.0
+        modified["peak_period"] = "PEAK"
+        modified["house_b_load_kw"] = round(float(modified.get("house_b_load_kw", 0.0)) + 1.5, 3)
+    elif scenario == "KUNDA_THEFT":
+        injected_leak_kw = 3.2
+    elif scenario in ("MASJID_MODE", "NONE", "CLEAR"):
+        injected_leak_kw = 0.0
+
+    return modified, injected_leak_kw
+
+
+def run_kirchhoff_check(
+    house_a_net_kw: float,
+    house_b_load_kw: float,
+    injected_leak_kw: float,
+) -> Dict[str, Any]:
+    """Verify feeder energy balance and detect unmetered Kunda leaks or transformer overload."""
+    metered_supply_kw = round(max(0.0, float(house_a_net_kw)), 3)
+    metered_demand_kw = round(max(0.0, float(house_b_load_kw)) + max(0.0, -float(house_a_net_kw)), 3)
+    expected_transformer_kw = round(metered_demand_kw - metered_supply_kw, 3)
+    actual_transformer_kw = round(expected_transformer_kw + float(injected_leak_kw), 3)
+
+    leak_kw = round(abs(actual_transformer_kw - expected_transformer_kw), 3)
+    detected = leak_kw > KUNDA_THRESHOLD_KW
+    transformer_load_pct = round(min(150.0, (abs(actual_transformer_kw) / TRANSFORMER_RATED_KW) * 100.0), 1)
+    overload = transformer_load_pct >= TRANSFORMER_CAP_PCT
+
+    if detected:
+        diagnostic = (
+            f"Kirchhoff mismatch: expected {expected_transformer_kw:.2f} kW, "
+            f"actual {actual_transformer_kw:.2f} kW ({leak_kw:.2f} kW unmetered leak; "
+            f"transformer at {transformer_load_pct:.1f}%)."
+        )
+    elif overload:
+        diagnostic = (
+            f"Transformer load {transformer_load_pct:.1f}% meets/exceeds {TRANSFORMER_CAP_PCT:.0f}% cap "
+            f"(actual draw {actual_transformer_kw:.2f} kW)."
+        )
+    else:
+        diagnostic = (
+            f"Feeder balanced: supply {metered_supply_kw:.2f} kW, demand {metered_demand_kw:.2f} kW, "
+            f"transformer {transformer_load_pct:.1f}%."
+        )
+
+    return {
+        "detected": detected,
+        "leak_kw": leak_kw,
+        "transformer_load_pct": transformer_load_pct,
+        "overload": overload,
+        "metered_supply_kw": metered_supply_kw,
+        "metered_demand_kw": metered_demand_kw,
+        "expected_transformer_kw": expected_transformer_kw,
+        "actual_transformer_kw": actual_transformer_kw,
+        "diagnostic": diagnostic,
+    }
+
+
+def _consume_supply(
+    surplus_kwh: float,
+    batt_kwh: float,
+    min_guardrail_kwh: float,
+    needed_kwh: float,
+) -> Tuple[float, float]:
+    """Deduct needed_kwh from live solar surplus first, then battery above guardrail."""
+    from_surplus = min(surplus_kwh, needed_kwh)
+    surplus_kwh -= from_surplus
+    rem = needed_kwh - from_surplus
+
+    if rem > 0:
+        avail_batt = max(0.0, batt_kwh - min_guardrail_kwh)
+        from_batt = min(avail_batt, rem)
+        batt_kwh -= from_batt
+
+    return max(0.0, surplus_kwh), max(0.0, batt_kwh)
+
+
+def step_microgrid_deterministic(
+    state: Dict[str, Any],
+    step_delta: int = 1,
+    proposed_trade_kwh: Optional[float] = None,
+    clearing_price: float = P2P_CLEARING_PKR,
+    guardian_approved: bool = True,
+) -> Tuple[Dict[str, Any], List[Dict[str, str]]]:
+    """Advance microgrid by step_delta (30-min steps) with exact zero-leak physics & accounting."""
+    next_state = copy.deepcopy(state)
+    grid = next_state["grid"]
+    houses = next_state["houses"]
+    house_a = houses["house_a"]
+    house_b = houses["house_b"]
+    masjid = houses["masjid"]
+    metrics = next_state["society_metrics"]
+
+    new_step_index = (int(grid.get("step_index", 0)) + int(step_delta)) % 48
+    active_scenario = str(grid.get("active_scenario", "NONE") or "NONE")
+
+    base_profile = get_step_profile(new_step_index)
+    profile, injected_leak_kw = apply_scenario_modifiers(base_profile, active_scenario)
+
+    sim_time = str(profile["sim_time"])
+    wapda_tariff = float(profile["wapda_tariff_pkr"])
+    solar_export_rate = float(profile.get("solar_export_pkr", SOLAR_EXPORT_PKR))
+
+    house_a_solar_kw = float(profile["house_a_solar_kw"])
+    house_a_load_kw = float(profile["house_a_load_kw"])
+    house_b_solar_kw = float(profile.get("house_b_solar_kw", 0.0))
+    house_b_load_kw = float(profile["house_b_load_kw"])
+
+    house_a_net_kw = house_a_solar_kw - house_a_load_kw
+    kirchhoff = run_kirchhoff_check(house_a_net_kw, house_b_load_kw, injected_leak_kw)
+
+    # House A battery state (single update per step, strictly clamped [0, 100])
+    batt_a_pct = max(0.0, min(100.0, float(house_a.get("battery_pct", 50.0))))
+    min_guardrail_pct = max(0.0, min(100.0, float(house_a.get("min_battery_guardrail", 30.0))))
+    batt_a_kwh = (batt_a_pct / 100.0) * HOUSE_A_BATTERY_KWH
+    min_guardrail_kwh = (min_guardrail_pct / 100.0) * HOUSE_A_BATTERY_KWH
+
+    wallet_a = max(0.0, float(house_a.get("wallet_pkr", 1000.0)))
+    baseline_a = max(0.0, float(house_a.get("wapda_baseline_pkr", 1000.0)))
+    wallet_b = max(0.0, float(house_b.get("wallet_pkr", 5000.0)))
+
+    net_a_kwh = house_a_net_kw * STEP_HOURS
+    surplus_kwh = 0.0
+
+    if net_a_kwh >= 0.0:
+        surplus_kwh = net_a_kwh
+        # Keep House A battery protected up to min_guardrail_kwh before sharing/selling
+        if batt_a_kwh < min_guardrail_kwh and surplus_kwh > 0.0:
+            top_up = min(surplus_kwh, min_guardrail_kwh - batt_a_kwh)
+            batt_a_kwh += top_up
+            surplus_kwh -= top_up
+    else:
+        deficit_a_kwh = -net_a_kwh
+        avail_batt = max(0.0, batt_a_kwh - min_guardrail_kwh)
+        used_batt = min(avail_batt, deficit_a_kwh)
+        batt_a_kwh -= used_batt
+        grid_import_a_kwh = deficit_a_kwh - used_batt
+        if grid_import_a_kwh > 0.0:
+            import_cost_a = round(grid_import_a_kwh * wapda_tariff, 2)
+            wallet_a = round(max(0.0, wallet_a - import_cost_a), 2)
+            baseline_a = round(max(0.0, baseline_a - import_cost_a), 2)
+
+    # --- Masjid Mode Deduction (15:00 window or MASJID_MODE scenario) ---
+    donated_kwh = 0.0
+    is_masjid_window = (sim_time == "15:00") or (active_scenario.upper() == "MASJID_MODE")
+    if is_masjid_window:
+        available_for_charity = surplus_kwh + max(0.0, batt_a_kwh - min_guardrail_kwh)
+        if available_for_charity > 0.0:
+            configured_pledge = float(house_a.get("masjid_donation_kwh") or 0.0)
+            target_donation = max(1.0, configured_pledge) if configured_pledge > 0.0 else 1.0
+            donated_kwh = round(min(available_for_charity, target_donation), 4)
+            if donated_kwh > 0.0:
+                surplus_kwh, batt_a_kwh = _consume_supply(
+                    surplus_kwh, batt_a_kwh, min_guardrail_kwh, donated_kwh
+                )
+                masjid["total_donated_kwh"] = round(
+                    float(masjid.get("total_donated_kwh", 0.0)) + donated_kwh, 4
+                )
+                house_a["masjid_donation_kwh"] = round(donated_kwh, 4)
+
+    # --- P2P Trade Settlement ---
+    eff_price, seller_net, society_fee, platform_fee = compute_clearing_split(clearing_price)
+    house_b_demand_kwh = max(0.0, (house_b_load_kw - house_b_solar_kw) * STEP_HOURS)
+    max_buy_price = float(house_b.get("max_buy_price_pkr", 45.0))
+
+    traded_kwh = 0.0
+    if guardian_approved and eff_price <= max_buy_price and house_b_demand_kwh > 0.0:
+        available_supply_kwh = surplus_kwh + max(0.0, batt_a_kwh - min_guardrail_kwh)
+        max_affordable_kwh = (wallet_b / eff_price) if eff_price > 0.0 else 0.0
+        max_tradeable_kwh = min(available_supply_kwh, house_b_demand_kwh, max_affordable_kwh)
+
+        if proposed_trade_kwh is not None:
+            raw_trade_kwh = min(max(0.0, float(proposed_trade_kwh)), max_tradeable_kwh)
+        else:
+            raw_trade_kwh = max_tradeable_kwh
+
+        traded_kwh = round(max(0.0, raw_trade_kwh), 4)
+        while traded_kwh > 0.0 and round(traded_kwh * eff_price, 2) > round(wallet_b, 2):
+            traded_kwh = round(max(0.0, traded_kwh - 0.0001), 4)
+
+        if traded_kwh > 0.0:
+            surplus_kwh, batt_a_kwh = _consume_supply(
+                surplus_kwh, batt_a_kwh, min_guardrail_kwh, traded_kwh
+            )
+
+            buyer_cost_pkr = round(traded_kwh * eff_price, 2)
+            society_rev_pkr = round(traded_kwh * society_fee, 2)
+            platform_rev_pkr = round(traded_kwh * platform_fee, 2)
+            seller_rev_pkr = round(buyer_cost_pkr - society_rev_pkr - platform_rev_pkr, 2)
+
+            wallet_a = round(wallet_a + seller_rev_pkr, 2)
+            baseline_a = round(baseline_a + round(traded_kwh * solar_export_rate, 2), 2)
+            wallet_b = round(max(0.0, wallet_b - buyer_cost_pkr), 2)
+
+            buyer_savings_pkr = round(max(0.0, wapda_tariff - eff_price) * traded_kwh, 2)
+            house_b["saved_vs_grid_pkr"] = round(
+                float(house_b.get("saved_vs_grid_pkr", 0.0)) + buyer_savings_pkr, 2
+            )
+
+            metrics["total_kwh_traded"] = round(
+                float(metrics.get("total_kwh_traded", 0.0)) + traded_kwh, 4
+            )
+            metrics["society_transit_revenue_pkr"] = round(
+                float(metrics.get("society_transit_revenue_pkr", 0.0)) + society_rev_pkr, 2
+            )
+            metrics["echogrid_platform_fee_pkr"] = round(
+                float(metrics.get("echogrid_platform_fee_pkr", 0.0)) + platform_rev_pkr, 2
+            )
+            metrics["co2_saved_kg"] = round(
+                float(metrics.get("co2_saved_kg", 0.0)) + (traded_kwh * CO2_KG_PER_KWH), 4
+            )
+
+    # --- Remaining House A Surplus -> Charge Battery -> Export at 11.0 PKR/kWh ---
+    if surplus_kwh > 0.0:
+        battery_room_kwh = max(0.0, HOUSE_A_BATTERY_KWH - batt_a_kwh)
+        charge_kwh = min(surplus_kwh, battery_room_kwh)
+        batt_a_kwh += charge_kwh
+        surplus_kwh -= charge_kwh
+
+        if surplus_kwh > 0.0:
+            export_rev = round(surplus_kwh * solar_export_rate, 2)
+            wallet_a = round(wallet_a + export_rev, 2)
+            baseline_a = round(baseline_a + export_rev, 2)
+
+    # --- Remaining House B Deficit -> Grid Buy at wapda_tariff ---
+    remaining_b_kwh = max(0.0, house_b_demand_kwh - traded_kwh)
+    if remaining_b_kwh > 0.0:
+        grid_cost_b = round(remaining_b_kwh * wapda_tariff, 2)
+        wallet_b = round(max(0.0, wallet_b - grid_cost_b), 2)
+
+    # --- Finalize House State (single clamped battery update) ---
+    house_a["solar_kw"] = round(house_a_solar_kw, 2)
+    house_a["load_kw"] = round(house_a_load_kw, 2)
+    house_a["battery_pct"] = round(max(0.0, min(100.0, (batt_a_kwh / HOUSE_A_BATTERY_KWH) * 100.0)), 2)
+    house_a["wallet_pkr"] = round(wallet_a, 2)
+    house_a["wapda_baseline_pkr"] = round(baseline_a, 2)
+
+    house_b["solar_kw"] = round(house_b_solar_kw, 2)
+    house_b["load_kw"] = round(house_b_load_kw, 2)
+    house_b["battery_pct"] = round(max(0.0, min(100.0, float(house_b.get("battery_pct", 20.0)))), 2)
+    house_b["wallet_pkr"] = round(wallet_b, 2)
+
+    # --- Grid & Kunda Status ---
+    t_load_pct = kirchhoff["transformer_load_pct"]
+    if kirchhoff["detected"]:
+        grid_status = "ISOLATED"
+        isolated_node: Optional[str] = "feeder_tap_unknown"
+    elif t_load_pct >= 95.0:
+        grid_status = "CRITICAL"
+        isolated_node = None
+    elif kirchhoff["overload"]:
+        grid_status = "THROTTLED"
+        isolated_node = None
+    elif t_load_pct >= 65.0:
+        grid_status = "WARNING"
+        isolated_node = None
+    else:
+        grid_status = "NORMAL"
+        isolated_node = None
+
+    grid["sim_time"] = sim_time
+    grid["step_index"] = new_step_index
+    grid["wapda_tariff_pkr"] = wapda_tariff
+    grid["solar_export_pkr"] = solar_export_rate
+    grid["p2p_clearing_pkr"] = eff_price
+    grid["transformer_load_pct"] = t_load_pct
+    grid["transformer_cap_pct"] = TRANSFORMER_CAP_PCT
+    grid["status"] = grid_status
+    grid["kunda_alert"] = {
+        "detected": bool(kirchhoff["detected"]),
+        "leak_kw": float(kirchhoff["leak_kw"]),
+        "isolated_node": isolated_node,
+        "explanation": kirchhoff["diagnostic"] if (kirchhoff["detected"] or kirchhoff["overload"]) else "",
+    }
+
+    next_state["active_trade"] = {
+        "from": "house_a",
+        "to": "house_b",
+        "kwh": traded_kwh,
+        "clearing_price_pkr": eff_price,
+        "seller_net_pkr": seller_net,
+        "society_fee_pkr": society_fee,
+        "platform_fee_pkr": platform_fee,
+        "approved_by_guardian": bool(guardian_approved),
+        "timestamp": sim_time,
+    }
+
+    # --- Build Clean Log Events ---
+    log_events: List[Dict[str, str]] = []
+    if kirchhoff["detected"]:
+        log_events.append(
+            {
+                "time": sim_time,
+                "agent": "GRID_GUARDIAN",
+                "action": "KUNDA_ISOLATE",
+                "message": kirchhoff["diagnostic"],
+            }
+        )
+    if donated_kwh > 0.0:
+        log_events.append(
+            {
+                "time": sim_time,
+                "agent": "PROSUMER_14A",
+                "action": "MASJID_DONATION",
+                "message": (
+                    f"Donated {donated_kwh:.2f} kWh to Sector C Jamia Masjid "
+                    f"(total {masjid['total_donated_kwh']:.2f} kWh)."
+                ),
+            }
+        )
+    if traded_kwh > 0.0:
+        log_events.append(
+            {
+                "time": sim_time,
+                "agent": "GRID_GUARDIAN",
+                "action": "P2P_SETTLED",
+                "message": (
+                    f"Settled {traded_kwh:.2f} kWh House 14-A -> Plaza 4-B @ Rs {eff_price:.1f}/kWh "
+                    f"(Transformer {t_load_pct:.1f}%)."
+                ),
+            }
+        )
+    if not log_events:
+        log_events.append(
+            {
+                "time": sim_time,
+                "agent": "GRID_GUARDIAN",
+                "action": "TICK",
+                "message": (
+                    f"Stepped to {sim_time}: A solar {house_a_solar_kw:.2f} kW / load {house_a_load_kw:.2f} kW, "
+                    f"B load {house_b_load_kw:.2f} kW, transformer {t_load_pct:.1f}%."
+                ),
+            }
+        )
+
+    return next_state, log_events

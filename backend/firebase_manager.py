@@ -1,85 +1,249 @@
+"""Thread-safe Firebase Realtime Database manager with offline memory fallback."""
+
+from __future__ import annotations
+
+import base64
+import copy
 import json
+import logging
 import os
+import threading
+import uuid
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+from dotenv import load_dotenv
 import firebase_admin
 from firebase_admin import credentials, db
-import random
-import time
 
-# --- SETUP ---
-# Load service account key path from environment variable
-SERVICE_ACCOUNT_PATH = os.getenv("SERVICE_ACCOUNT_PATH", "serviceAccountKey.json")
-if not os.path.exists(SERVICE_ACCOUNT_PATH):
-    raise FileNotFoundError(f"Service account key not found at {SERVICE_ACCOUNT_PATH}. Set SERVICE_ACCOUNT_PATH env var or ensure serviceAccountKey.json exists.")
+from schemas import build_initial_firebase_state
 
-cred = credentials.Certificate(SERVICE_ACCOUNT_PATH)
+logger = logging.getLogger(__name__)
 
-with open(SERVICE_ACCOUNT_PATH, "r", encoding="utf-8") as key_file:
-    project_id = json.load(key_file).get("project_id")
-    if not project_id:
-        raise RuntimeError(f"serviceAccountKey.json at {SERVICE_ACCOUNT_PATH} missing project_id")
+_STATE_BRANCHES = ("grid", "houses", "society_metrics", "active_trade")
+_ALLOWED_HOUSE_KEYS = ("house_a", "house_b", "masjid")
 
-if not firebase_admin._apps:
-    firebase_admin.initialize_app(cred, {
-        "databaseURL": f"https://{project_id}-default-rtdb.firebaseio.com/"
-    })
 
-# --- CONTROLLERS ---
+def _load_env_files() -> None:
+    """Load backend/.env first, then repo-root .env without overriding existing env vars."""
+    backend_dir = Path(__file__).resolve().parent
+    repo_root = backend_dir.parent
+    for env_path in (backend_dir / ".env", repo_root / ".env"):
+        if env_path.is_file():
+            load_dotenv(dotenv_path=env_path, override=False)
 
-def reset_simulation():
-    """Resets the world to a starting state for the Demo."""
-    print("🔄 Resetting World State...")
-    ref = db.reference('/')
-    
-    initial_state = {
-        "grid": {
-            "status": "ONLINE",      # ONLINE / BLACKOUT
-            "price_per_unit": 22.0,  # Controlled by Knob 1 later
-            "voltage": 220
-        },
-        "house_a": {
-            "role": "PRODUCER",
-            "solar_output": 0.0,     # Controlled by Knob 2 later
-            "battery_level": 85,     # Percentage
-            "wallet_balance": 5000,  # PKR
-            "current_load": 200,     # Watts
-            "agent_log": "System Active. Monitoring production."
-        },
-        "house_b": {
-            "role": "CONSUMER",
-            "solar_output": 0.0,
-            "battery_level": 15,     # LOW BATTERY triggers the need
-            "wallet_balance": 2000,  # PKR
-            "current_load": 1500,    # Watts (AC running)
-            "agent_log": "System Active. Battery Critical."
-        },
-        "market": {
-            "latest_transaction": "None",
-            "transaction_price": 0,
-            "active_contract": False
-        },
-        "simulation": {
-            "clock": "00:00"
-        },
-        "community": {
-            "total_donated_kwh": 0
-        },
-        "visuals": {
-            "led_mode": "IDLE"       # IDLE, GRID_TO_B, A_TO_B, BLACKOUT
-        }
-    }
-    
-    ref.set(initial_state)
-    print("✅ World Reset Complete.")
 
-def update_sensor_data(house, key, value):
-    """Used to simulate hardware if hardware fails."""
-    ref = db.reference(f'/{house}')
-    ref.update({key: value})
+class FirebaseManager:
+    """Thread-safe Firebase RTDB manager supporting Cloud Run JSON, local files, and offline fallback."""
 
-def get_full_state():
-    """Returns the entire JSON snapshot."""
-    ref = db.reference('/')
-    return ref.get()
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self.connected: bool = False
+        self._memory_store: Dict[str, Any] = {}
+        self._log_seq: int = 0
+        self._init_firebase()
 
-if __name__ == "__main__":
-    reset_simulation()
+    def _resolve_credential_path(self, raw_path: str) -> Optional[Path]:
+        candidate = Path(raw_path)
+        if candidate.is_absolute():
+            return candidate if candidate.is_file() else None
+
+        backend_dir = Path(__file__).resolve().parent
+        repo_root = backend_dir.parent
+        for base_path in (Path.cwd() / candidate, backend_dir / candidate, repo_root / candidate):
+            if base_path.is_file():
+                return base_path
+        return None
+
+    def _load_service_account(self) -> tuple[Optional[Dict[str, Any]], str]:
+        raw_json = os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON", "").strip()
+        if raw_json:
+            try:
+                parsed = json.loads(raw_json)
+                if isinstance(parsed, dict):
+                    return parsed, "FIREBASE_SERVICE_ACCOUNT_JSON (raw)"
+            except json.JSONDecodeError:
+                try:
+                    decoded = base64.b64decode(raw_json).decode("utf-8")
+                    parsed = json.loads(decoded)
+                    if isinstance(parsed, dict):
+                        return parsed, "FIREBASE_SERVICE_ACCOUNT_JSON (base64)"
+                except Exception as exc:
+                    logger.warning("Invalid FIREBASE_SERVICE_ACCOUNT_JSON value: %s", exc)
+                    return None, "invalid FIREBASE_SERVICE_ACCOUNT_JSON"
+
+        raw_path = (
+            os.getenv("FIREBASE_SERVICE_ACCOUNT_PATH", "").strip()
+            or os.getenv("SERVICE_ACCOUNT_PATH", "").strip()
+            or "serviceAccountKey.json"
+        )
+        resolved = self._resolve_credential_path(raw_path)
+        if resolved is None:
+            return None, f"missing credential file ({raw_path})"
+
+        try:
+            with resolved.open("r", encoding="utf-8") as fh:
+                parsed = json.load(fh)
+            if isinstance(parsed, dict):
+                return parsed, f"file:{resolved}"
+        except Exception as exc:
+            logger.warning("Failed to read service account key at %s: %s", resolved, exc)
+            return None, f"unreadable file ({resolved})"
+
+        return None, f"invalid JSON in {resolved}"
+
+    def _init_firebase(self) -> None:
+        with self._lock:
+            _load_env_files()
+            cred_dict, source_desc = self._load_service_account()
+            if not cred_dict:
+                logger.warning(
+                    "Firebase RTDB running in offline in-memory fallback mode (%s).",
+                    source_desc,
+                )
+                self.connected = False
+                return
+
+            project_id = cred_dict.get("project_id")
+            db_url = os.getenv("FIREBASE_DATABASE_URL", "").strip()
+            if not db_url and project_id:
+                db_url = f"https://{project_id}-default-rtdb.firebaseio.com"
+
+            if not db_url:
+                logger.warning(
+                    "FIREBASE_DATABASE_URL missing and project_id absent in %s; using offline memory fallback.",
+                    source_desc,
+                )
+                self.connected = False
+                return
+
+            try:
+                if not firebase_admin._apps:
+                    cred = credentials.Certificate(cred_dict)
+                    firebase_admin.initialize_app(cred, {"databaseURL": db_url})
+                self.connected = True
+                logger.info("Firebase RTDB connected via %s (%s).", source_desc, db_url)
+            except Exception as exc:
+                logger.warning(
+                    "Firebase RTDB initialization failed (%s); falling back to in-memory store: %s",
+                    source_desc,
+                    exc,
+                )
+                self.connected = False
+
+    def _build_default_state(self) -> Dict[str, Any]:
+        return build_initial_firebase_state().model_dump(by_alias=True)
+
+    def _ensure_initialized_locked(self) -> Dict[str, Any]:
+        if self.connected:
+            raw = db.reference("/").get()
+        else:
+            raw = self._memory_store
+
+        if not isinstance(raw, dict) or any(branch not in raw for branch in _STATE_BRANCHES):
+            return self.reset_state(self._build_default_state())
+
+        if not isinstance(raw.get("logs"), dict):
+            raw["logs"] = {}
+        return copy.deepcopy(raw)
+
+    def reset_state(self, initial_state: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Overwrite root Firebase state cleanly and write one initial GRID_GUARDIAN INIT log."""
+        with self._lock:
+            base = copy.deepcopy(initial_state) if initial_state is not None else self._build_default_state()
+            root_payload: Dict[str, Any] = {
+                branch: copy.deepcopy(base[branch])
+                for branch in _STATE_BRANCHES
+                if branch in base
+            }
+            defaults = self._build_default_state()
+            for branch in _STATE_BRANCHES:
+                if branch not in root_payload:
+                    root_payload[branch] = defaults[branch]
+
+            root_payload["logs"] = {}
+            self._log_seq = 0
+
+            if self.connected:
+                db.reference("/").set(root_payload)
+            else:
+                self._memory_store = copy.deepcopy(root_payload)
+
+            self.append_log(
+                "06:00",
+                "GRID_GUARDIAN",
+                "INIT",
+                "Society microgrid initialized.",
+            )
+            return self.get_state()
+
+    def get_state(self) -> Dict[str, Any]:
+        """Fetch full current state; auto-initialize if empty or incomplete."""
+        with self._lock:
+            return self._ensure_initialized_locked()
+
+    def update_state(self, state_patch: Dict[str, Any]) -> None:
+        """Update /grid, /houses, /society_metrics, and /active_trade without wiping /logs."""
+        with self._lock:
+            filtered_patch = {
+                branch: copy.deepcopy(state_patch[branch])
+                for branch in _STATE_BRANCHES
+                if branch in state_patch
+            }
+            if not filtered_patch:
+                return
+
+            if self.connected:
+                db.reference("/").update(filtered_patch)
+            else:
+                self._ensure_initialized_locked()
+                for branch, value in filtered_patch.items():
+                    self._memory_store[branch] = copy.deepcopy(value)
+
+    def append_log(self, time_str: str, agent: str, action: str, message: str) -> str:
+        """Push exactly ONE log entry to /logs and return the generated key."""
+        with self._lock:
+            entry = {
+                "time": str(time_str),
+                "agent": str(agent),
+                "action": str(action),
+                "message": str(message),
+            }
+            if self.connected:
+                pushed = db.reference("/logs").push(entry)
+                return str(pushed.key)
+
+            if not self._memory_store:
+                defaults = self._build_default_state()
+                defaults["logs"] = {}
+                self._memory_store = defaults
+
+            if not isinstance(self._memory_store.get("logs"), dict):
+                self._memory_store["logs"] = {}
+
+            self._log_seq += 1
+            log_key = f"log_{self._log_seq:04d}_{uuid.uuid4().hex[:6]}"
+            self._memory_store["logs"][log_key] = entry
+            return log_key
+
+    def update_guardrails(self, house_key: str, updates: Dict[str, Any]) -> Dict[str, Any]:
+        """Partially update /houses/{house_key} and return the updated house dictionary."""
+        if house_key not in _ALLOWED_HOUSE_KEYS:
+            raise ValueError(f"Invalid house_key '{house_key}'. Allowed: {_ALLOWED_HOUSE_KEYS}")
+
+        with self._lock:
+            self._ensure_initialized_locked()
+            clean_updates = copy.deepcopy(updates)
+            if self.connected:
+                house_ref = db.reference(f"/houses/{house_key}")
+                if clean_updates:
+                    house_ref.update(clean_updates)
+                updated = house_ref.get()
+                return copy.deepcopy(updated if isinstance(updated, dict) else {})
+
+            house_dict = self._memory_store["houses"][house_key]
+            house_dict.update(clean_updates)
+            return copy.deepcopy(house_dict)
+
+
+firebase_manager = FirebaseManager()

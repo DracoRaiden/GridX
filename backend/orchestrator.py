@@ -1,14 +1,11 @@
-"""Agentic microgrid orchestrator stubs for Echo-Grid.
-
-This module defines clear placeholders for ProsumerAgent, ConsumerAgent,
-GridGuardianAgent, and MicrogridOrchestrator so the FastAPI API surface
-matches CONTRACT.md while full agentic logic is implemented in the next task.
-"""
+"""Microgrid orchestrator connecting Firebase RTDB and deterministic physics."""
 
 from __future__ import annotations
 
 from typing import Any, Dict, List
 
+from firebase_manager import FirebaseManager, firebase_manager
+from physics import step_microgrid_deterministic
 from schemas import (
     ActiveTrade,
     AgentLog,
@@ -22,52 +19,31 @@ from schemas import (
 
 
 class ProsumerAgent:
-    """Autonomous agent for House 14-A (Solar Villa).
-
-    Responsibilities (to be implemented):
-    - Calculate real-time solar surplus in kW above household load.
-    - Enforce `min_battery_guardrail` before offering energy to P2P market.
-    - Prefer P2P clearing (30.5 PKR/kWh net) over utility net-billing export (11.0 PKR/kWh).
-    - Route surplus energy to Sector C Jamia Masjid when MASJID_MODE is active.
-    """
+    """Autonomous agent for House 14-A (Solar Villa) — Milestone 2 Gemini layer hook."""
 
     def evaluate(self, state: FirebaseRootState) -> Dict[str, Any]:
-        """TODO: Implement prosumer bidding and Masjid charity logic."""
         return {
             "agent": "PROSUMER_14A",
-            "available_kw": 0.0,
+            "available_kw": max(0.0, state.houses.house_a.solar_kw - state.houses.house_a.load_kw),
             "action": "HOLD",
-            "reason": "Stub evaluation — prosumer logic pending implementation.",
+            "reason": "Deterministic baseline active.",
         }
 
 
 class ConsumerAgent:
-    """Autonomous agent for Plaza Shop 4-B (Workshop).
-
-    Responsibilities (to be implemented):
-    - Calculate load deficit in kW and evaluate battery reserve.
-    - Bid for P2P power up to `max_buy_price_pkr` (default 45.0 PKR/kWh).
-    - Avoid 65.0 PKR/kWh grid peak tariff by clearing at 40.0 PKR/kWh P2P rate.
-    """
+    """Autonomous agent for Plaza Shop 4-B (Workshop) — Milestone 2 Gemini layer hook."""
 
     def evaluate(self, state: FirebaseRootState) -> Dict[str, Any]:
-        """TODO: Implement consumer demand bidding and savings calculation."""
         return {
             "agent": "CONSUMER_4B",
-            "requested_kw": 0.0,
+            "requested_kw": max(0.0, state.houses.house_b.load_kw - state.houses.house_b.solar_kw),
             "action": "WAIT",
-            "reason": "Stub evaluation — consumer logic pending implementation.",
+            "reason": "Deterministic baseline active.",
         }
 
 
 class GridGuardianAgent:
-    """Society microgrid safety, transformer, and settlement guardian.
-
-    Responsibilities (to be implemented):
-    - Enforce society transformer thermal cap at 80.0%.
-    - Detect kunda/theft anomalies (unmetered leak_kw) and isolate offending node.
-    - Settle approved P2P trades using 30.5 seller / 8.0 society / 1.5 platform split.
-    """
+    """Society microgrid safety, transformer, and settlement guardian — Milestone 2 hook."""
 
     def inspect_and_settle(
         self,
@@ -75,70 +51,64 @@ class GridGuardianAgent:
         prosumer_offer: Dict[str, Any],
         consumer_bid: Dict[str, Any],
     ) -> ActiveTrade:
-        """TODO: Implement transformer guardrail, kunda detection, and settlement."""
-        return ActiveTrade(
-            from_node="house_a",
-            to="house_b",
-            kwh=0.0,
-            approved_by_guardian=True,
-            timestamp=state.grid.sim_time,
-        )
+        return state.active_trade
 
 
 class MicrogridOrchestrator:
     """Coordinates simulation ticks, scenario injection, and Firebase sync."""
 
-    def __init__(self) -> None:
+    def __init__(self, manager: FirebaseManager = firebase_manager) -> None:
+        self.fb = manager
         self.prosumer = ProsumerAgent()
         self.consumer = ConsumerAgent()
         self.guardian = GridGuardianAgent()
-        self._state: FirebaseRootState = build_initial_firebase_state()
 
     def reset(self) -> SimResetResponse:
-        """TODO: Persist initial 06:00 baseline to Firebase RTDB."""
-        self._state = build_initial_firebase_state()
+        """Persist initial 06:00 baseline to Firebase RTDB and return fresh state."""
+        initial_dict = build_initial_firebase_state().model_dump(by_alias=True)
+        fresh_dict = self.fb.reset_state(initial_dict)
+        validated_state = FirebaseRootState.model_validate(fresh_dict)
         return SimResetResponse(
             status="reset",
-            sim_time=self._state.grid.sim_time,
-            state=self._state,
+            sim_time=validated_state.grid.sim_time,
+            state=validated_state,
         )
 
     def tick(self, step_delta: int = 1) -> SimTickResponse:
-        """TODO: Advance clock by 30 * step_delta min, run all 3 agents, and sync Firebase."""
-        new_step = self._state.grid.step_index + step_delta
-        total_minutes = (6 * 60 + new_step * 30) % (24 * 60)
-        hours, minutes = divmod(total_minutes, 60)
-        sim_time = f"{hours:02d}:{minutes:02d}"
+        """Advance simulation by 30 * step_delta min, run deterministic physics, and sync Firebase."""
+        current_state = self.fb.get_state()
+        updated_state, log_events = step_microgrid_deterministic(
+            current_state,
+            step_delta=step_delta,
+        )
 
-        self._state.grid.step_index = new_step
-        self._state.grid.sim_time = sim_time
+        self.fb.update_state(updated_state)
 
-        prosumer_offer = self.prosumer.evaluate(self._state)
-        consumer_bid = self.consumer.evaluate(self._state)
-        trade = self.guardian.inspect_and_settle(self._state, prosumer_offer, consumer_bid)
-        self._state.active_trade = trade
-
-        logs_added: List[AgentLog] = [
-            AgentLog(
-                time=sim_time,
-                agent="GRID_GUARDIAN",
-                action="TICK",
-                message=f"Simulation stepped to {sim_time} (stub orchestrator).",
+        logs_added: List[AgentLog] = []
+        for event in log_events:
+            self.fb.append_log(
+                event["time"],
+                event["agent"],
+                event["action"],
+                event["message"],
             )
-        ]
+            logs_added.append(AgentLog(**event))
 
+        active_trade = ActiveTrade.model_validate(updated_state["active_trade"])
         return SimTickResponse(
             status="ok",
-            sim_time=sim_time,
-            step_index=new_step,
-            active_trade=trade,
+            sim_time=updated_state["grid"]["sim_time"],
+            step_index=updated_state["grid"]["step_index"],
+            active_trade=active_trade,
             logs_added=logs_added,
         )
 
     def trigger_scenario(self, scenario_type: ScenarioType) -> ScenarioResponse:
-        """TODO: Inject live scenario into Firebase and trigger immediate agent response."""
+        """Persist scenario selection in Firebase (full agentic reaction wired in Milestone 2)."""
         active = "NONE" if scenario_type == "CLEAR" else scenario_type
-        self._state.grid.active_scenario = active  # type: ignore[assignment]
+        state = self.fb.get_state()
+        state["grid"]["active_scenario"] = active
+        self.fb.update_state({"grid": state["grid"]})
         return ScenarioResponse(
             status="ok",
             active_scenario=active,
