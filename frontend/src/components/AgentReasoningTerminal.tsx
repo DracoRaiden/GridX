@@ -12,6 +12,7 @@ interface Props {
   subtitle?: string;
   showAgentFilters?: boolean;
   emptyMessage?: string;
+  spotlight?: boolean;
 }
 
 export default function AgentReasoningTerminal({
@@ -20,6 +21,7 @@ export default function AgentReasoningTerminal({
   subtitle,
   showAgentFilters = true,
   emptyMessage = "No transactions recorded yet.",
+  spotlight = false,
 }: Props) {
   const [filter, setFilter] = useState<Filter>("ALL");
   const visible =
@@ -28,7 +30,7 @@ export default function AgentReasoningTerminal({
       : logs.filter((log) => log.agent === filter);
 
   return (
-    <section className="solis-card h-full">
+    <section data-tour-target="agent-terminal" className={`solis-card h-full transition-shadow ${spotlight ? "relative z-50 ring-2 ring-cyan-400 ring-offset-2 ring-offset-slate-950 shadow-[0_0_30px_rgba(34,211,238,.18)]" : ""}`}>
       <div
         className="flex items-center justify-between border-b px-4 py-3"
         style={{ borderColor: "var(--solis-border)" }}
@@ -83,17 +85,45 @@ export default function AgentReasoningTerminal({
                     ? "bg-amber-500/10 text-amber-500"
                     : "bg-violet-500/10 text-violet-500";
             return (
-              <div
-                key={log.id ?? `${log.time}-${log.action}-${i}`}
-                className="grid grid-cols-[44px_112px_116px_1fr] gap-2 border-b py-2.5 leading-5"
-                style={{ borderColor: "var(--solis-border)" }}
-              >
-                <span className="solis-muted">{log.time}</span>
-                <span className={`h-fit w-fit rounded px-1.5 py-0.5 ${agentClass}`}>
-                  {log.agent}
-                </span>
-                <span className="truncate font-semibold text-orange-500">{log.action}</span>
-                <span className="break-words">{log.message}</span>
+              <div key={log.id ?? `${log.time}-${log.action}-${i}`} className="border-b py-2.5" style={{ borderColor: "var(--solis-border)" }}>
+                <div className="grid grid-cols-[44px_112px_116px_1fr] gap-2 leading-5">
+                  <span className="solis-muted">{log.time}</span>
+                  <span className={`h-fit w-fit rounded px-1.5 py-0.5 ${agentClass}`}>
+                    {log.agent}
+                  </span>
+                  <span className="truncate font-semibold text-orange-500">{log.action}</span>
+                  <span className="break-words">{log.message}</span>
+                </div>
+                {log.receipt && (
+                  <details className="mt-2 rounded-lg border px-3 py-2 text-[9px]" style={{ borderColor: "var(--solis-border)" }}>
+                    <summary className="cursor-pointer font-bold text-cyan-500">
+                      Tool-call receipt • {log.receipt.tool_calls.length} tool call{log.receipt.tool_calls.length === 1 ? "" : "s"} • {log.receipt.status}
+                    </summary>
+                    <div className="mt-2 space-y-2 leading-4">
+                      <p><b>Agent:</b> {log.receipt.agent} · <b>At:</b> {log.receipt.timestamp}</p>
+                      <p><b>Rationale:</b> {log.receipt.rationale}</p>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <div>
+                          <p className="font-bold text-slate-400">Inputs</p>
+                          <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-black/10 p-2">{JSON.stringify(log.receipt.inputs, null, 2)}</pre>
+                        </div>
+                        <div>
+                          <p className="font-bold text-slate-400">Outputs</p>
+                          <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-black/10 p-2">{JSON.stringify(log.receipt.outputs, null, 2)}</pre>
+                        </div>
+                      </div>
+                      {log.receipt.tool_calls.map((call, callIndex) => (
+                        <details key={`${call.tool_name}-${callIndex}`} className="rounded border p-2" style={{ borderColor: "var(--solis-border)" }}>
+                          <summary className="cursor-pointer font-semibold">{call.tool_name} · {call.status}</summary>
+                          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                            <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(call.inputs, null, 2)}</pre>
+                            <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(call.outputs, null, 2)}</pre>
+                          </div>
+                        </details>
+                      ))}
+                    </div>
+                  </details>
+                )}
               </div>
             );
           })

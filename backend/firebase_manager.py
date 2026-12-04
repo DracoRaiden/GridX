@@ -20,9 +20,11 @@ from schemas import build_initial_firebase_state
 
 logger = logging.getLogger(__name__)
 
-_STATE_BRANCHES = ("grid", "houses", "society_metrics", "active_trade")
+_REQUIRED_STATE_BRANCHES = ("grid", "houses", "society_metrics", "active_trade")
+_STATE_BRANCHES = (*_REQUIRED_STATE_BRANCHES, "dispatch_tickets")
 _ALLOWED_HOUSE_KEYS = ("house_a", "house_b", "masjid")
 MAX_LOGS_RETAINED: int = 100
+MAX_DISPATCH_TICKETS_RETAINED: int = 10
 LOG_PRUNE_THRESHOLD: int = 120
 _PRUNE_CHECK_INTERVAL: int = 20
 
@@ -177,11 +179,13 @@ class FirebaseManager:
         else:
             raw = self._memory_store
 
-        if not isinstance(raw, dict) or any(branch not in raw for branch in _STATE_BRANCHES):
+        if not isinstance(raw, dict) or any(branch not in raw for branch in _REQUIRED_STATE_BRANCHES):
             return self.reset_state(self._build_default_state())
 
         if not isinstance(raw.get("logs"), dict):
             raw["logs"] = {}
+        if not isinstance(raw.get("dispatch_tickets"), list):
+            raw["dispatch_tickets"] = []
         return copy.deepcopy(raw)
 
     def reset_state(self, initial_state: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -213,6 +217,22 @@ class FirebaseManager:
                 "INIT",
                 "Society microgrid initialized.",
             )
+            return self.get_state()
+
+    def restore_state(self, snapshot: Dict[str, Any]) -> Dict[str, Any]:
+        """Restore a validated full-state snapshot without resetting its logs or user settings."""
+        with self._lock:
+            root_payload = copy.deepcopy(snapshot)
+            for branch in _REQUIRED_STATE_BRANCHES:
+                if branch not in root_payload:
+                    raise ValueError(f"Snapshot is missing required state branch '{branch}'.")
+            root_payload.setdefault("dispatch_tickets", [])
+            root_payload.setdefault("logs", {})
+
+            if self.connected:
+                db.reference("/").set(root_payload)
+            else:
+                self._memory_store = root_payload
             return self.get_state()
 
     def get_state(self) -> Dict[str, Any]:
@@ -266,7 +286,14 @@ class FirebaseManager:
             return len(stale_keys)
         return 0
 
-    def append_log(self, time_str: str, agent: str, action: str, message: str) -> str:
+    def append_log(
+        self,
+        time_str: str,
+        agent: str,
+        action: str,
+        message: str,
+        receipt: Optional[Dict[str, Any]] = None,
+    ) -> str:
         """Push exactly ONE log entry to /logs and prune oldest entries if unbounded."""
         with self._lock:
             entry = {
@@ -275,6 +302,8 @@ class FirebaseManager:
                 "action": str(action),
                 "message": str(message),
             }
+            if receipt is not None:
+                entry["receipt"] = copy.deepcopy(receipt)
             if self.connected:
                 pushed = db.reference("/logs").push(entry)
                 self._prune_logs_locked()

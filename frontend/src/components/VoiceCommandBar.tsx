@@ -11,8 +11,9 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { sendVoiceCommand } from "@/lib/api";
+import { ApiRequestError, sendVoiceCommand } from "@/lib/api";
 import { playVoiceReply, stopVoiceReply } from "@/lib/speech";
+import { useActionCooldown } from "@/hooks/useActionCooldown";
 import type { VoiceCommandResponse } from "@/types/grid";
 
 const TTS_STORAGE_KEY = "echogrid_tts_enabled";
@@ -101,8 +102,10 @@ const INITIAL_GREETING: CallLogEntry = {
 
 export default function VoiceCommandBar({
   notify,
+  onBusyChange,
 }: {
   notify: (message: string, type?: "success" | "error") => void;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const [text, setText] = useState("");
   const [recording, setRecording] = useState(false);
@@ -111,6 +114,7 @@ export default function VoiceCommandBar({
   const [speaking, setSpeaking] = useState(false);
   const [playingEntryId, setPlayingEntryId] = useState<string | null>(null);
   const [messages, setMessages] = useState<CallLogEntry[]>([INITIAL_GREETING]);
+  const { remainingSeconds, startCooldown } = useActionCooldown();
 
   const ttsEnabled = useSyncExternalStore(
     subscribeTtsPref,
@@ -132,6 +136,11 @@ export default function VoiceCommandBar({
   useEffect(() => {
     ttsEnabledRef.current = ttsEnabled;
   }, [ttsEnabled]);
+
+  useEffect(() => {
+    onBusyChange?.(recording || loading);
+    return () => onBusyChange?.(false);
+  }, [loading, onBusyChange, recording]);
 
   const cleanupAudioMeter = useCallback(() => {
     if (meterTimerRef.current !== null) {
@@ -296,11 +305,13 @@ export default function VoiceCommandBar({
       setText("");
       return;
     }
+    if (remainingSeconds > 0) return;
 
     abortControllerRef.current?.abort();
     const controller = new AbortController();
     abortControllerRef.current = controller;
     setLoading(true);
+    startCooldown(4);
     try {
       const data = await sendVoiceCommand({
         text: question,
@@ -312,6 +323,9 @@ export default function VoiceCommandBar({
       notify("Command applied");
     } catch (error) {
       if (controller.signal.aborted || isAbortError(error)) return;
+      if (error instanceof ApiRequestError && error.cooldownRemainingSeconds) {
+        startCooldown(error.cooldownRemainingSeconds);
+      }
       notify(error instanceof Error ? error.message : "Command failed", "error");
     } finally {
       if (abortControllerRef.current === controller) {
@@ -323,7 +337,7 @@ export default function VoiceCommandBar({
   };
 
   const handleChipClick = (chip: string) => {
-    if (loading || recording) return;
+    if (loading || recording || remainingSeconds > 0) return;
     setText(chip);
     void submitText(chip);
   };
@@ -334,7 +348,7 @@ export default function VoiceCommandBar({
       setRecording(false);
       return;
     }
-    if (loading) return;
+    if (loading || remainingSeconds > 0) return;
     handleStopSpeaking();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -400,6 +414,7 @@ export default function VoiceCommandBar({
         const controller = new AbortController();
         abortControllerRef.current = controller;
         setLoading(true);
+        startCooldown(4);
         try {
           const data = await sendVoiceCommand({
             audio: blob,
@@ -415,6 +430,9 @@ export default function VoiceCommandBar({
           notify("Voice command applied");
         } catch (error) {
           if (controller.signal.aborted || isAbortError(error)) return;
+          if (error instanceof ApiRequestError && error.cooldownRemainingSeconds) {
+            startCooldown(error.cooldownRemainingSeconds);
+          }
           const msg = error instanceof Error ? error.message : "Audio command failed";
           if (/no speech detected|too short/i.test(msg)) {
             appendNothingSpoken();
@@ -534,9 +552,9 @@ export default function VoiceCommandBar({
           <button
             type="button"
             onClick={toggleRecording}
-            disabled={loading && !recording}
+            disabled={(loading || remainingSeconds > 0) && !recording}
             aria-label={recording ? "Stop voice recording" : "Start voice recording"}
-            title={recording ? "Stop recording" : "Start speaking"}
+            title={recording ? "Stop recording" : remainingSeconds > 0 ? `Wait ${remainingSeconds}s before the next voice command` : "Start speaking"}
             className={`grid h-12 w-12 cursor-pointer place-items-center rounded-full shadow-lg transition disabled:cursor-not-allowed disabled:opacity-50 ${
               recording
                 ? "bg-rose-500 text-white alert-pulse hover:bg-rose-400"
@@ -680,7 +698,7 @@ export default function VoiceCommandBar({
                 type="button"
                 key={chip}
                 onClick={() => handleChipClick(chip)}
-                disabled={loading || recording}
+                disabled={loading || recording || remainingSeconds > 0}
                 className="cursor-pointer rounded-full border px-2.5 py-1 text-[10px] solis-muted transition hover:border-orange-500/50 hover:bg-orange-500/10 hover:text-orange-400 disabled:cursor-not-allowed disabled:opacity-50"
                 style={{ borderColor: "var(--solis-border)" }}
               >
@@ -694,10 +712,10 @@ export default function VoiceCommandBar({
               value={text}
               onChange={(event) => setText(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && !loading) void submitText(text);
+                if (event.key === "Enter" && !loading && remainingSeconds === 0) void submitText(text);
               }}
-              disabled={loading || recording}
-              placeholder="Type a message in Roman Urdu or English..."
+              disabled={loading || recording || remainingSeconds > 0}
+              placeholder={remainingSeconds > 0 ? `Ready for another command in ${remainingSeconds}s...` : "Type a message in Roman Urdu or English..."}
               className="solis-input min-w-0 flex-1 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-orange-500 disabled:cursor-not-allowed disabled:opacity-60"
             />
             {loading ? (
@@ -725,11 +743,11 @@ export default function VoiceCommandBar({
               <button
                 type="button"
                 onClick={() => void submitText(text)}
-                disabled={recording || !text.trim()}
+                disabled={recording || !text.trim() || remainingSeconds > 0}
                 aria-label="Send message"
                 className="grid h-10 w-10 shrink-0 cursor-pointer place-items-center rounded-xl bg-orange-500 text-white transition hover:bg-orange-400 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <Send className="h-4 w-4" />
+                {remainingSeconds > 0 ? <span className="text-[9px] font-bold">{remainingSeconds}s</span> : <Send className="h-4 w-4" />}
               </button>
             )}
           </div>

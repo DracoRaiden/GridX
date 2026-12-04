@@ -75,6 +75,7 @@ export interface GridState {
   active_scenario: ActiveScenario;
   kunda_alert: KundaAlert;
   weather?: WeatherSnapshot | null;
+  use_live_weather?: boolean;
 }
 
 export interface ProsumerHouseState {
@@ -140,6 +141,32 @@ export interface AgentLog {
   agent: string;
   action: string;
   message: string;
+  receipt?: AgentReceipt | null;
+}
+
+export interface AgentToolCallReceipt {
+  tool_name: string;
+  inputs: Record<string, unknown>;
+  outputs: unknown;
+  status: "success" | "error";
+}
+
+export interface AgentReceipt {
+  timestamp: string;
+  agent: string;
+  inputs: Record<string, unknown>;
+  outputs: Record<string, unknown>;
+  rationale: string;
+  status: "success" | "error";
+  tool_calls: AgentToolCallReceipt[];
+}
+
+export interface DispatchTicket {
+  incident_id: string;
+  incident_type: "KUNDA_THEFT" | "TRANSFORMER_OVERLOAD";
+  status: "ACTIVE" | "CLEARED";
+  created_at: string;
+  details: string;
 }
 
 export interface FirebaseRootState {
@@ -148,6 +175,7 @@ export interface FirebaseRootState {
   society_metrics: SocietyMetrics;
   active_trade: ActiveTrade;
   logs: Record<string, AgentLog>;
+  dispatch_tickets: DispatchTicket[];
 }
 
 // --- FastAPI Request / Response Contracts ---
@@ -196,6 +224,15 @@ export interface LocationResponse {
 export interface SimResetResponse {
   status: string;
   sim_time: string;
+  state: FirebaseRootState;
+}
+
+export interface SimSnapshotResponse {
+  state: FirebaseRootState;
+}
+
+export interface SimRestoreResponse {
+  status: string;
   state: FirebaseRootState;
 }
 

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { limitToLast, onValue, query, ref } from "firebase/database";
 import { getRealtimeDb } from "@/lib/firebase";
-import type { ActiveTrade, AgentLog, GridState, HousesState, SocietyMetrics } from "@/types/grid";
+import type { ActiveTrade, AgentLog, DispatchTicket, GridState, HousesState, SocietyMetrics } from "@/types/grid";
 
 const baselineGrid: GridState = {
   sim_time: "06:00", step_index: 0, wapda_tariff_pkr: 65, solar_export_pkr: 11,
@@ -28,6 +28,7 @@ export function useGridRealtime() {
   const [societyMetrics, setSocietyMetrics] = useState<SocietyMetrics>(baselineMetrics);
   const [activeTrade, setActiveTrade] = useState<ActiveTrade>(baselineTrade);
   const [logs, setLogs] = useState<AgentLog[]>([]);
+  const [dispatchTickets, setDispatchTickets] = useState<DispatchTicket[]>([]);
   const [firebaseConnected, setFirebaseConnected] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
 
@@ -53,10 +54,20 @@ export function useGridRealtime() {
         .map(([key, entry]) => ({ ...entry, id: key }));
       setLogs(ordered);
     }));
+    subscriptions.push(onValue(ref(db, "dispatch_tickets"), snap => {
+      const value = snap.val() as DispatchTicket[] | Record<string, DispatchTicket> | null;
+      const tickets = Array.isArray(value) ? value : Object.values(value ?? {});
+      setDispatchTickets(
+        tickets
+          .filter((ticket): ticket is DispatchTicket => Boolean(ticket?.incident_id))
+          .sort((left, right) => right.created_at.localeCompare(left.created_at))
+          .slice(0, 10)
+      );
+    }));
     subscriptions.push(onValue(ref(db, ".info/connected"), snap => setFirebaseConnected(snap.val() === true)));
 
     return () => subscriptions.forEach(unsubscribe => unsubscribe());
   }, []);
 
-  return { grid, houses, societyMetrics, activeTrade, logs, firebaseConnected, lastUpdatedAt };
+  return { grid, houses, societyMetrics, activeTrade, logs, dispatchTickets, firebaseConnected, lastUpdatedAt };
 }

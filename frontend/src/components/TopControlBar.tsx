@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Moon, RotateCcw, Sun, SunMedium } from "lucide-react";
+import { Moon, RotateCcw, Sparkles, Sun, SunMedium } from "lucide-react";
 import { resetSim } from "@/lib/api";
-import type { GridState } from "@/types/grid";
+import type { GridState, WeatherLocation } from "@/types/grid";
 import WeatherPill from "./WeatherPill";
 
 interface Props {
@@ -12,6 +12,11 @@ interface Props {
   title: string;
   theme: "dark" | "light";
   onThemeToggle: () => void;
+  weatherLocation: WeatherLocation;
+  onWeatherLocationChange: (location: WeatherLocation) => void;
+  onGuidedTourStart: () => void;
+  guidedTourActive: boolean;
+  guidedTourStep: string | null;
 }
 
 export default function TopControlBar({
@@ -20,6 +25,11 @@ export default function TopControlBar({
   title,
   theme,
   onThemeToggle,
+  weatherLocation,
+  onWeatherLocationChange,
+  onGuidedTourStart,
+  guidedTourActive,
+  guidedTourStep,
 }: Props) {
   const [resetLoading, setResetLoading] = useState(false);
   const hour = Number(grid.sim_time.slice(0, 2));
@@ -70,7 +80,17 @@ export default function TopControlBar({
           <span className="text-[8px] solis-muted">STEP {grid.step_index}/48</span>
         </div>
 
-        <WeatherPill weather={grid.weather} notify={notify} />
+        <div
+          data-tour-target="weather"
+          className={guidedTourStep === "LIVE_WEATHER" ? "relative z-50 rounded-lg ring-2 ring-cyan-400 ring-offset-2 ring-offset-slate-950" : ""}
+        >
+          <WeatherPill
+            weather={grid.weather}
+            notify={notify}
+            city={weatherLocation}
+            onCityChange={onWeatherLocationChange}
+          />
+        </div>
       </div>
 
       <div className="flex items-center justify-end gap-2">
@@ -90,6 +110,20 @@ export default function TopControlBar({
           style={{ borderColor: "var(--solis-border)" }}
         >
           <RotateCcw className={`h-3.5 w-3.5 ${resetLoading ? "animate-spin" : ""}`} />
+        </button>
+
+        <button
+          type="button"
+          onClick={onGuidedTourStart}
+          disabled={guidedTourActive}
+          data-tour-target="guided-tour-button"
+          className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[9px] font-bold transition disabled:cursor-default ${
+            guidedTourStep ? "border-cyan-400/60 bg-cyan-400/10 text-cyan-300" : "border-orange-500/30 text-orange-500 hover:bg-orange-500/10"
+          }`}
+          style={{ borderColor: guidedTourStep ? undefined : "var(--solis-border)" }}
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          <span>{guidedTourActive ? "Guided Tour Live" : "Guided Tour"}</span>
         </button>
 
         <button
