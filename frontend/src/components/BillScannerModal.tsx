@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import {
   ArrowLeft,
@@ -21,6 +21,7 @@ import {
   Zap,
 } from "lucide-react";
 import { scanBill } from "@/lib/api";
+import { useActionCooldown } from "@/hooks/useActionCooldown";
 import { parseConsumerName, saveSyncedBill } from "@/lib/billSync";
 import type { BillAuditResponse } from "@/types/grid";
 
@@ -49,11 +50,23 @@ export default function BillScannerModal({
   const [loadingLabel, setLoadingLabel] = useState("Auditing bill...");
   const [result, setResult] = useState<BillAuditResponse | null>(null);
   const [synced, setSynced] = useState(false);
+  const { remainingSeconds, startCooldown } = useActionCooldown();
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
   const submit = async (params: { file?: File; sampleId?: "pesco_1" | "lesco_1" }, label: string) => {
+    if (loading || remainingSeconds > 0) return;
     setLoading(true);
+    startCooldown(8);
     setLoadingLabel(label);
     setSynced(false);
     try {
@@ -125,19 +138,20 @@ export default function BillScannerModal({
       className={
         inline
           ? "relative w-full"
-          : "fixed inset-0 z-[70] grid place-items-center bg-slate-950/80 p-4 backdrop-blur-md"
+          : "fixed inset-0 z-[70] grid place-items-center bg-slate-950/80 p-2 backdrop-blur-md sm:p-4"
       }
+      onClick={!inline ? (event) => { if (event.target === event.currentTarget) onClose(); } : undefined}
       role="dialog"
       aria-modal={!inline}
     >
       <div
         className={`solis-panel w-full overflow-y-auto rounded-2xl border shadow-2xl ${
-          inline ? "" : "max-h-[92vh] max-w-3xl"
+          inline ? "" : "max-h-[94dvh] max-w-3xl"
         }`}
       >
         {/* Top Modal Header + Stepper */}
         <div
-          className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4"
+          className="flex flex-wrap items-center justify-between gap-2.5 border-b px-3.5 py-3 sm:gap-3 sm:px-5 sm:py-4"
           style={{ borderColor: "var(--solis-border)" }}
         >
           <div className="flex items-center gap-2.5">
@@ -258,7 +272,7 @@ export default function BillScannerModal({
               <button
                 type="button"
                 onClick={() => file && submit({ file }, "Auditing uploaded bill...")}
-                disabled={!file || loading}
+                disabled={!file || loading || remainingSeconds > 0}
                 className="mt-4 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 py-3 text-xs font-bold text-white shadow-lg shadow-orange-500/20 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {loading ? (
@@ -269,7 +283,7 @@ export default function BillScannerModal({
                 ) : (
                   <>
                     <Sparkles className="h-4 w-4" />
-                    <span>Audit Uploaded Bill &amp; View Full Report</span>
+                    <span>{remainingSeconds > 0 ? `Scan available in ${remainingSeconds}s` : "Audit Uploaded Bill & View Full Report"}</span>
                     <ArrowRight className="h-4 w-4" />
                   </>
                 )}
@@ -288,7 +302,7 @@ export default function BillScannerModal({
                 <button
                   type="button"
                   onClick={() => submit({ sampleId: "pesco_1" }, "Auditing PESCO 10kW Solar Bill...")}
-                  disabled={loading}
+                  disabled={loading || remainingSeconds > 0}
                   className="group flex cursor-pointer items-start gap-3 rounded-xl border border-emerald-500/25 bg-gradient-to-br from-emerald-500/10 via-teal-500/5 to-transparent p-3.5 text-left transition hover:border-emerald-400/70 hover:from-emerald-500/15 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-500/15 text-emerald-400 transition group-hover:scale-105">
@@ -296,7 +310,7 @@ export default function BillScannerModal({
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-bold text-emerald-400">PESCO 10kW Solar Bill</p>
+                      <p className="text-xs font-bold text-emerald-400">{remainingSeconds > 0 ? `Wait ${remainingSeconds}s to scan` : "PESCO 10kW Solar Bill"}</p>
                       <ArrowRight className="h-3.5 w-3.5 text-emerald-400 opacity-60 transition group-hover:translate-x-0.5 group-hover:opacity-100" />
                     </div>
                     <p className="mt-0.5 text-[10px] solis-muted">
@@ -310,7 +324,7 @@ export default function BillScannerModal({
                   onClick={() =>
                     submit({ sampleId: "lesco_1" }, "Auditing LESCO Commercial Workshop Bill...")
                   }
-                  disabled={loading}
+                  disabled={loading || remainingSeconds > 0}
                   className="group flex cursor-pointer items-start gap-3 rounded-xl border border-orange-500/25 bg-gradient-to-br from-orange-500/10 via-amber-500/5 to-transparent p-3.5 text-left transition hover:border-orange-400/70 hover:from-orange-500/15 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-orange-500/15 text-orange-400 transition group-hover:scale-105">
@@ -318,7 +332,7 @@ export default function BillScannerModal({
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-bold text-orange-400">LESCO Commercial Workshop</p>
+                      <p className="text-xs font-bold text-orange-400">{remainingSeconds > 0 ? `Wait ${remainingSeconds}s to scan` : "LESCO Commercial Workshop"}</p>
                       <ArrowRight className="h-3.5 w-3.5 text-orange-400 opacity-60 transition group-hover:translate-x-0.5 group-hover:opacity-100" />
                     </div>
                     <p className="mt-0.5 text-[10px] solis-muted">
@@ -394,7 +408,7 @@ export default function BillScannerModal({
             </div>
 
             {/* Vibrant 4-Card Breakdown Grid */}
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
               <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-semibold text-amber-300">Current Monthly Bill</span>
@@ -551,13 +565,13 @@ export default function BillScannerModal({
 
             {/* Footer Controls */}
             <div
-              className="flex flex-wrap items-center justify-between gap-3 border-t pt-4"
+              className="flex flex-col-reverse gap-2.5 border-t pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3"
               style={{ borderColor: "var(--solis-border)" }}
             >
               <button
                 type="button"
                 onClick={handleScanAnother}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold solis-muted transition hover:border-orange-500/50 hover:text-orange-400"
+                className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold solis-muted transition hover:border-orange-500/50 hover:text-orange-400 sm:w-auto"
                 style={{ borderColor: "var(--solis-border)" }}
               >
                 <ArrowLeft className="h-4 w-4" />
@@ -567,7 +581,7 @@ export default function BillScannerModal({
               <button
                 type="button"
                 onClick={handleSyncToDashboard}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 px-5 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg shadow-emerald-500/25 transition hover:brightness-110"
+                className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 px-5 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg shadow-emerald-500/25 transition hover:brightness-110 sm:w-auto"
               >
                 {synced ? (
                   <>

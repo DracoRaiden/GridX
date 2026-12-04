@@ -81,11 +81,11 @@ function SkyWeatherWidget({
 
   return (
     <div
-      className={`absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-2.5 rounded-2xl border px-3.5 py-1.5 shadow-lg backdrop-blur-md ${pillAccent}`}
+      className={`absolute left-1/2 top-2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-2xl border px-2.5 py-1 shadow-lg backdrop-blur-md sm:top-3 sm:gap-2.5 sm:px-3.5 sm:py-1.5 ${pillAccent}`}
       style={{ background: "color-mix(in srgb, var(--solis-panel) 84%, transparent)" }}
       aria-label={`Current sky condition: ${conditionLabel}`}
     >
-      <svg viewBox="0 0 64 46" className="h-9 w-12 overflow-visible" aria-hidden="true">
+      <svg viewBox="0 0 64 46" className="h-7 w-9 overflow-visible sm:h-9 sm:w-12" aria-hidden="true">
         {/* Sun (Day / Dawn / Dusk) */}
         {!isNight && (
           <g className={isCloudy || isRainy ? "opacity-85" : "opacity-100"}>
@@ -263,67 +263,74 @@ export default function HouseMicrogridStage({
 
   return (
     <section className="solis-card">
-      {kunda && <div className="absolute left-1/2 top-14 z-30 flex max-w-[90%] -translate-x-1/2 items-start gap-2 rounded-xl border border-red-500/50 bg-red-950/90 px-4 py-3 text-white shadow-xl alert-pulse"><Zap className="mt-0.5 h-4 w-4 shrink-0 text-red-400" /><div><p className="text-xs font-black">GRID-GUARDIAN KIRCHHOFF THEFT ALERT</p><p className="mt-1 text-[10px]">{grid.kunda_alert.leak_kw.toFixed(2)} kW leak • {grid.kunda_alert.isolated_node || "Node isolated"} • {grid.kunda_alert.explanation}</p></div></div>}
-      <div className="relative flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3" style={{ borderColor: "var(--solis-border)" }}>
+      {kunda && <div className="absolute left-1/2 top-14 z-30 flex max-w-[92%] -translate-x-1/2 items-start gap-2 rounded-xl border border-red-500/50 bg-red-950/90 px-3 py-2.5 text-white shadow-xl alert-pulse sm:px-4 sm:py-3"><Zap className="mt-0.5 h-4 w-4 shrink-0 text-red-400" /><div><p className="text-[11px] font-black sm:text-xs">GRID-GUARDIAN KIRCHHOFF THEFT ALERT</p><p className="mt-1 text-[10px]">{grid.kunda_alert.leak_kw.toFixed(2)} kW leak • {grid.kunda_alert.isolated_node || "Node isolated"} • {grid.kunda_alert.explanation}</p></div></div>}
+      <div className="relative flex flex-col gap-2.5 border-b px-3 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:px-4" style={{ borderColor: "var(--solis-border)" }}>
         <div className="flex flex-wrap items-center gap-2">
           <span className={`rounded-full px-2 py-1 text-[9px] font-bold ${selectedOnline ? "bg-emerald-500/10 text-emerald-500" : "bg-amber-500/10 text-amber-600"}`}>{selectedSyncLabel}</span>
-          <div><p className="text-xs font-bold">{selected.name} <span className="font-normal solis-muted">• ID: {selected.nodeId}</span></p><p className="text-[9px] solis-muted">{selected.subtitle}</p></div>
-          <span className="rounded-full border px-2 py-1 text-[9px] solis-muted" style={{ borderColor: "var(--solis-border)" }}>{weatherFor(grid)}</span>
+          <div className="min-w-0">
+            <p className="truncate text-xs font-bold sm:text-sm">
+              {selected.name} <span className="font-normal solis-muted">• ID: {selected.nodeId}</span>
+            </p>
+            <p className="truncate text-[10px] solis-muted">{selected.subtitle}</p>
+          </div>
+          <span className="hidden rounded-full border px-2 py-1 text-[9px] solis-muted sm:inline-flex" style={{ borderColor: "var(--solis-border)" }}>{weatherFor(grid)}</span>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
           {refreshControl && (
             <div
-              className="flex flex-wrap items-center gap-2 rounded-xl border px-2.5 py-1"
+              className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 sm:w-auto sm:justify-start sm:py-1"
               style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
             >
               <span className="inline-flex items-center gap-1.5 text-[10px] solis-muted">
-                <Clock className="h-3 w-3 text-cyan-400" />
-                <span>Last sync:</span>
+                <Clock className="h-3 w-3 shrink-0 text-cyan-400" />
+                <span>Sync:</span>
                 <b suppressHydrationWarning className="font-mono text-[var(--solis-text)]">
                   {refreshControl.lastSyncDisplay}
                 </b>
               </span>
-              <span className="h-3.5 w-px bg-white/10" aria-hidden="true" />
-              <button
-                type="button"
-                onClick={refreshControl.onRefresh}
-                disabled={refreshControl.isRefreshing}
-                aria-label="Pull latest device data"
-                title="Pull latest data from smart inverter & meter"
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-orange-500/15 px-2.5 py-1 text-[10px] font-bold text-orange-400 transition hover:bg-orange-500/25 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <RefreshCw className={`h-3 w-3 ${refreshControl.isRefreshing ? "animate-spin" : ""}`} />
-                <span>{refreshControl.isRefreshing ? "Syncing..." : "Refresh"}</span>
-              </button>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={refreshControl.autoRefresh}
-                onClick={refreshControl.onToggleAutoRefresh}
-                title="Toggle automatic live device refresh"
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-[10px] font-semibold transition hover:opacity-90"
-              >
-                <span className="solis-muted">Auto</span>
-                <span
-                  className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-                    refreshControl.autoRefresh ? "bg-emerald-500" : "bg-slate-600/70"
-                  }`}
+              <div className="flex items-center gap-2">
+                <span className="hidden h-3.5 w-px bg-white/10 sm:inline-block" aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={refreshControl.onRefresh}
+                  disabled={refreshControl.isRefreshing}
+                  aria-label="Pull latest device data"
+                  title="Pull latest data from smart inverter & meter"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-orange-500/15 px-2.5 py-1 text-[10px] font-bold text-orange-400 transition hover:bg-orange-500/25 disabled:cursor-not-allowed disabled:opacity-60"
                 >
+                  <RefreshCw className={`h-3 w-3 ${refreshControl.isRefreshing ? "animate-spin" : ""}`} />
+                  <span>{refreshControl.isRefreshing ? "Syncing..." : "Refresh"}</span>
+                </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={refreshControl.autoRefresh}
+                  onClick={refreshControl.onToggleAutoRefresh}
+                  title="Toggle automatic live device refresh"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-1 py-0.5 text-[10px] font-semibold transition hover:opacity-90"
+                >
+                  <span className="solis-muted">Auto</span>
                   <span
-                    className={`inline-block h-3 w-3 rounded-full bg-white shadow transition-transform ${
-                      refreshControl.autoRefresh ? "translate-x-3.5" : "translate-x-0.5"
+                    className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                      refreshControl.autoRefresh ? "bg-emerald-500" : "bg-slate-600/70"
                     }`}
-                  />
-                </span>
-              </button>
+                  >
+                    <span
+                      className={`inline-block h-3 w-3 rounded-full bg-white shadow transition-transform ${
+                        refreshControl.autoRefresh ? "translate-x-3.5" : "translate-x-0.5"
+                      }`}
+                    />
+                  </span>
+                </button>
+              </div>
             </div>
           )}
-          <span className="flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[9px] font-semibold solis-muted" style={{ borderColor: "var(--solis-border)" }}>{mode === "night" ? <Moon className="h-3 w-3 text-indigo-400" /> : <Sun className="h-3 w-3 text-orange-500" />}{grid.sim_time} • {mode === "night" ? "Night Mode" : mode === "dusk" ? "Golden Dusk" : mode === "dawn" ? "Dawn" : "Daytime"}</span>
-          {!hideZoomToggle && (zoomLevel === "house" ? <button type="button" onClick={() => onZoomLevelChange("neighborhood")} className="solis-action flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-2 text-[10px] font-bold"><ZoomOut className="h-3.5 w-3.5" />Zoom Out • Sector C Map</button> : <button type="button" onClick={() => onZoomLevelChange("house")} className="solis-action flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-2 text-[10px] font-bold"><ZoomIn className="h-3.5 w-3.5" />Zoom In: {selected.name}</button>)}
+          <span className="hidden items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[9px] font-semibold solis-muted sm:flex" style={{ borderColor: "var(--solis-border)" }}>{mode === "night" ? <Moon className="h-3 w-3 text-indigo-400" /> : <Sun className="h-3 w-3 text-orange-500" />}{grid.sim_time} • {mode === "night" ? "Night Mode" : mode === "dusk" ? "Golden Dusk" : mode === "dawn" ? "Dawn" : "Daytime"}</span>
+          {!hideZoomToggle && (zoomLevel === "house" ? <button type="button" onClick={() => onZoomLevelChange("neighborhood")} className="solis-action flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-2 text-[10px] font-bold"><ZoomOut className="h-3.5 w-3.5" /><span>Sector C Map</span></button> : <button type="button" onClick={() => onZoomLevelChange("house")} className="solis-action flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-2 text-[10px] font-bold"><ZoomIn className="h-3.5 w-3.5" /><span>Zoom In: {selected.name}</span></button>)}
         </div>
       </div>
 
-      <div className={`relative h-[440px] overflow-hidden transition-all duration-500 ${mode} ${zoomLevel === "house" ? "stage-house-view" : "stage-neighborhood-view"}`} style={{ background: "var(--solis-canvas)" }}>
+      <div className={`relative overflow-hidden transition-all duration-500 ${mode} ${zoomLevel === "house" ? "h-[250px] sm:h-[310px] md:h-[440px] stage-house-view" : "h-[230px] sm:h-[280px] md:h-[440px] stage-neighborhood-view"}`} style={{ background: "var(--solis-canvas)" }}>
         {zoomLevel === "house" ? <>
           <SkyWeatherWidget
             mode={mode}
@@ -333,7 +340,7 @@ export default function HouseMicrogridStage({
             temperatureC={grid.weather?.temperature_c}
           />
           <IsometricHouse mode={mode} nodeKind={selected.kind} activeFlow={solar > 0 || activeTrade} />
-          <svg viewBox="0 0 1000 440" className="pointer-events-none absolute inset-0 h-full w-full">
+          <svg viewBox="0 0 1000 440" className="pointer-events-none absolute inset-0 hidden h-full w-full md:block">
             <path d={pvLeader} fill="none" stroke="#f97316" strokeWidth="1.5" strokeDasharray="3 6" className={solar > 0 ? "conduit-flow" : ""} />
             <path d={loadLeader} fill="none" stroke="#06b6d4" strokeWidth="1.5" strokeDasharray="3 6" />
             <path d={batteryLeader} fill="none" stroke="#10b981" strokeWidth="1.5" strokeDasharray="3 6" className={batteryFlow !== 0 ? "conduit-flow" : ""} />
@@ -341,31 +348,120 @@ export default function HouseMicrogridStage({
             {[anchors.panels, anchors.load, anchors.battery, anchors.meter].map(([x, y], i) => <circle key={i} cx={x} cy={y} r="3.5" fill="#fff" stroke={["#f97316", "#06b6d4", "#10b981", kunda ? "#ef4444" : "#10b981"][i]} strokeWidth="2" />)}
             {solar > 0 && !isMasjid && <circle r="4" fill="#f97316" className="orb-travel"><animateMotion dur="2.4s" repeatCount="indefinite" path={pvLeader} /></circle>}
           </svg>
-          <Callout className="left-[3%] top-[8%]" label="PV GENERATION" value={`${solar.toFixed(2)} kW`} detail={solar > 0 ? "Rs. 30.50/kWh seller net" : "Solar standby"} />
-          <Callout className="right-[3%] top-[15%]" label="LIVE LOAD" value={`${load.toFixed(2)} kW`} detail={isMasjid ? "Community load estimate" : "Household consumption"} color="text-cyan-500" />
-          <Callout className="bottom-[7%] left-[3%]" label={`BATTERY ${battery.toFixed(0)}%`} value={`${Math.abs(batteryFlow).toFixed(2)} kW`} detail={`${batteryFlow > 0 ? "Charging" : batteryFlow < 0 ? "Discharging" : "Standby"} • Min ${isLiveA ? houses.house_a.min_battery_guardrail.toFixed(0) : "20"}%`} color="text-emerald-500" />
-          <Callout className="bottom-[7%] right-[3%]" label="P2P / SOCIETY GRID" value={`${gridFlow.toFixed(2)} kW`} detail={flowLabel} color={kunda ? "text-red-500" : "text-orange-500"} />
-          <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/20 bg-slate-950/55 px-3 py-1.5 text-[9px] text-white backdrop-blur"><Zap className="h-3 w-3 text-orange-400" />{isMasjid ? `${houses.masjid.total_donated_kwh.toFixed(1)} kWh charity received` : activeTrade ? `${trade.kwh.toFixed(1)} kWh @ Rs. ${trade.clearing_price_pkr.toFixed(2)}/kWh P2P` : "PV → Inverter → Smart Meter → Society Grid"}</div>
+          <Callout className="left-[3%] top-[8%] hidden md:block" label="PV GENERATION" value={`${solar.toFixed(2)} kW`} detail={solar > 0 ? "Rs. 30.50/kWh seller net" : "Solar standby"} />
+          <Callout className="right-[3%] top-[15%] hidden md:block" label="LIVE LOAD" value={`${load.toFixed(2)} kW`} detail={isMasjid ? "Community load estimate" : "Household consumption"} color="text-cyan-500" />
+          <Callout className="bottom-[7%] left-[3%] hidden md:block" label={`BATTERY ${battery.toFixed(0)}%`} value={`${Math.abs(batteryFlow).toFixed(2)} kW`} detail={`${batteryFlow > 0 ? "Charging" : batteryFlow < 0 ? "Discharging" : "Standby"} • Min ${isLiveA ? houses.house_a.min_battery_guardrail.toFixed(0) : "20"}%`} color="text-emerald-500" />
+          <Callout className="bottom-[7%] right-[3%] hidden md:block" label="P2P / SOCIETY GRID" value={`${gridFlow.toFixed(2)} kW`} detail={flowLabel} color={kunda ? "text-red-500" : "text-orange-500"} />
+          <div className="absolute bottom-2.5 left-1/2 z-10 flex max-w-[92%] -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/20 bg-slate-950/60 px-3 py-1 text-[9px] text-white backdrop-blur sm:bottom-3 sm:gap-2 sm:py-1.5"><Zap className="h-3 w-3 shrink-0 text-orange-400" /><span className="truncate">{isMasjid ? `${houses.masjid.total_donated_kwh.toFixed(1)} kWh charity received` : activeTrade ? `${trade.kwh.toFixed(1)} kWh @ Rs. ${trade.clearing_price_pkr.toFixed(2)}/kWh P2P` : "PV → Inverter → Smart Meter → Society Grid"}</span></div>
         </> : <>
           <div className="absolute inset-0 bg-[linear-gradient(150deg,transparent_44%,rgba(100,116,139,.18)_44%,rgba(100,116,139,.18)_56%,transparent_56%),linear-gradient(30deg,transparent_45%,rgba(100,116,139,.13)_45%,rgba(100,116,139,.13)_55%,transparent_55%)]" />
           <svg viewBox="0 0 1000 440" className="absolute inset-0 h-full w-full"><path d="M100 220h800M500 35v370M175 77l650 285M175 365 825 75" stroke={kunda ? "#ef4444" : "#10b981"} strokeWidth="3" strokeDasharray="7 12" opacity=".58" className={kunda ? "alert-pulse" : activeTrade ? "conduit-flow" : ""} /><circle cx="500" cy="220" r="59" fill="var(--solis-panel)" stroke={grid.transformer_load_pct >= 80 ? "#ef4444" : "#f97316"} strokeWidth="5" /><text x="500" y="211" fill="var(--solis-text)" fontSize="14" fontWeight="700" textAnchor="middle">TRANSFORMER</text><text x="500" y="237" fill="#f97316" fontSize="22" fontWeight="800" textAnchor="middle">{grid.transformer_load_pct.toFixed(1)}%</text><text x="500" y="256" fill="var(--solis-muted)" fontSize="10" textAnchor="middle">CAP {grid.transformer_cap_pct}%</text></svg>
-          <div className="absolute left-1/2 top-[12%] -translate-x-1/2 rounded-full border border-orange-500/30 bg-[var(--solis-panel)] px-3 py-1.5 font-mono text-[10px] font-bold text-orange-500">P2P CLEARING • Rs. 40.00/kWh</div>
-          <div className="absolute bottom-3 left-3 z-10 flex flex-wrap gap-2 rounded-lg border px-3 py-2 text-[9px] solis-muted" style={{ borderColor: "var(--solis-border)", background: "var(--solis-panel)" }}><span className={firebaseConnected ? "text-emerald-500" : "text-amber-600"}>{firebaseConnected ? "● LIVE SYNC" : "● CONTRACT NODES OFFLINE"}</span><span className="text-cyan-500">● NEIGHBOR DEMO</span><span className="text-red-500">● KUNDA ALERT</span></div>
+          <div className="absolute left-1/2 top-3 -translate-x-1/2 whitespace-nowrap rounded-full border border-orange-500/30 bg-[var(--solis-panel)] px-3 py-1 font-mono text-[9px] font-bold text-orange-500 md:top-[12%] md:py-1.5 md:text-[10px]">P2P CLEARING • Rs. 40.00/kWh</div>
+          <div className="absolute bottom-2.5 left-2.5 z-10 hidden flex-wrap gap-2 rounded-lg border px-3 py-2 text-[9px] solis-muted md:flex" style={{ borderColor: "var(--solis-border)", background: "var(--solis-panel)" }}><span className={firebaseConnected ? "text-emerald-500" : "text-amber-600"}>{firebaseConnected ? "● LIVE SYNC" : "● CONTRACT NODES OFFLINE"}</span><span className="text-cyan-500">● NEIGHBOR DEMO</span><span className="text-red-500">● KUNDA ALERT</span></div>
           {visibleNodes.map((node, index) => {
             const positions = ["left-[5%] top-[24%]", "right-[5%] top-[24%]", "right-[5%] bottom-[10%]", "left-[5%] bottom-[10%]", "left-[27%] top-[8%]", "right-[27%] top-[8%]"];
-            return <button type="button" key={node.id} onClick={() => { onSelectNode(node.id); onZoomLevelChange("house"); }} className={`group absolute z-10 w-[170px] cursor-pointer rounded-xl border p-3 text-left shadow-lg transition duration-300 hover:-translate-y-1 hover:scale-[1.03] hover:border-orange-500 ${positions[index]} ${selectedNodeId === node.id ? "border-orange-500 ring-2 ring-orange-500/20" : ""}`} style={{ background: "var(--solis-panel)", borderColor: selectedNodeId === node.id ? "#f97316" : "var(--solis-border)" }}>
+            return <button type="button" key={node.id} onClick={() => { onSelectNode(node.id); onZoomLevelChange("house"); }} className={`group absolute z-10 hidden w-[170px] cursor-pointer rounded-xl border p-3 text-left shadow-lg transition duration-300 hover:-translate-y-1 hover:scale-[1.03] hover:border-orange-500 md:block ${positions[index]} ${selectedNodeId === node.id ? "border-orange-500 ring-2 ring-orange-500/20" : ""}`} style={{ background: "var(--solis-panel)", borderColor: selectedNodeId === node.id ? "#f97316" : "var(--solis-border)" }}>
               <span className={`absolute -right-1 -top-1 rounded-full px-1.5 py-0.5 text-[7px] font-black ${node.source === "LIVE SYNC" ? "bg-emerald-500 text-white" : "bg-cyan-600 text-white"}`}>{node.source === "LIVE SYNC" ? "LIVE" : "PEER"}</span>
               <span className="flex items-center justify-between"><House className="h-4 w-4 text-orange-500" /><span className="text-[8px] solis-muted">{node.nodeId}</span></span>
-              <span className="mt-2 block text-[10px] font-bold">{node.name}</span><span className="block truncate text-[8px] solis-muted">{node.subtitle}</span>
+              <span className="mt-2 block truncate text-[10px] font-bold">{node.name}</span><span className="block truncate text-[8px] solis-muted">{node.subtitle}</span>
               <span className="mt-2 block font-mono text-[9px]"><span className="text-orange-500">PV {node.solarKw.toFixed(1)}</span> • Load {node.loadKw.toFixed(1)} kW</span>
               <span className="mt-1 block text-[8px] text-emerald-500">Battery {node.batteryPct.toFixed(0)}% • Click to zoom in</span>
             </button>;
           })}
-          <button type="button" onClick={() => onZoomLevelChange("house")} className="absolute bottom-3 right-3 z-10 flex cursor-pointer items-center gap-1.5 rounded-lg bg-orange-500 px-3 py-2 text-[10px] font-bold text-white shadow"><ZoomIn className="h-3.5 w-3.5" />Zoom In: {selected.name}</button>
+          <button type="button" onClick={() => onZoomLevelChange("house")} className="absolute bottom-2.5 right-2.5 z-10 hidden cursor-pointer items-center gap-1.5 rounded-lg bg-orange-500 px-3 py-2 text-[10px] font-bold text-white shadow md:flex"><ZoomIn className="h-3.5 w-3.5" />Zoom In: {selected.name}</button>
         </>}
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5 text-[9px] solis-muted" style={{ borderColor: "var(--solis-border)" }}>
-        <div className="flex items-center gap-2"><ArrowLeftRight className="h-3.5 w-3.5 text-orange-500" />{zoomLevel === "house" ? `${selected.name} • Local energy balance` : `Sector C Private Society • ${visibleNodes.length} online nodes + transformer`}</div>
+
+      {/* Mobile-Optimized Telemetry Grid (replaces floating SVG overlays on phones/small tablets) */}
+      {zoomLevel === "house" ? (
+        <div
+          className="grid grid-cols-2 gap-2 border-t p-3 md:hidden"
+          style={{ borderColor: "var(--solis-border)", background: "var(--solis-panel)" }}
+        >
+          {[
+            {
+              label: "PV GENERATION",
+              value: `${solar.toFixed(2)} kW`,
+              detail: solar > 0 ? "Rs. 30.50/kWh net" : "Solar standby",
+              color: "text-orange-500",
+              dot: "bg-orange-500",
+            },
+            {
+              label: "LIVE LOAD",
+              value: `${load.toFixed(2)} kW`,
+              detail: isMasjid ? "Community load" : "Household load",
+              color: "text-cyan-500",
+              dot: "bg-cyan-500",
+            },
+            {
+              label: `BATTERY ${battery.toFixed(0)}%`,
+              value: `${Math.abs(batteryFlow).toFixed(2)} kW`,
+              detail: `${batteryFlow > 0 ? "Charging" : batteryFlow < 0 ? "Discharging" : "Standby"}`,
+              color: "text-emerald-500",
+              dot: "bg-emerald-500",
+            },
+            {
+              label: "P2P / GRID",
+              value: `${gridFlow.toFixed(2)} kW`,
+              detail: flowLabel,
+              color: kunda ? "text-red-500" : "text-orange-500",
+              dot: kunda ? "bg-red-500" : "bg-orange-500",
+            },
+          ].map((item) => (
+            <div
+              key={item.label}
+              className="rounded-xl border p-2.5"
+              style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
+            >
+              <p className="flex items-center gap-1.5 text-[9px] font-semibold solis-muted">
+                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${item.dot}`} />
+                <span className="truncate">{item.label}</span>
+              </p>
+              <p className={`mt-1 font-mono text-base font-bold ${item.color}`}>{item.value}</p>
+              <p className="truncate text-[9px] solis-muted">{item.detail}</p>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div
+          className="grid grid-cols-2 gap-2 border-t p-3 md:hidden"
+          style={{ borderColor: "var(--solis-border)", background: "var(--solis-panel)" }}
+        >
+          {visibleNodes.map((node) => (
+            <button
+              type="button"
+              key={node.id}
+              onClick={() => {
+                onSelectNode(node.id);
+                onZoomLevelChange("house");
+              }}
+              className={`relative cursor-pointer rounded-xl border p-2.5 text-left transition ${
+                selectedNodeId === node.id ? "border-orange-500 ring-1 ring-orange-500/30" : ""
+              }`}
+              style={{
+                background: "var(--solis-canvas)",
+                borderColor: selectedNodeId === node.id ? "#f97316" : "var(--solis-border)",
+              }}
+            >
+              <span className="flex items-center justify-between gap-1">
+                <House className="h-3.5 w-3.5 text-orange-500" />
+                <span className={`rounded-full px-1.5 py-0.5 text-[7px] font-black text-white ${node.source === "LIVE SYNC" ? "bg-emerald-500" : "bg-cyan-600"}`}>
+                  {node.source === "LIVE SYNC" ? "LIVE" : "PEER"}
+                </span>
+              </span>
+              <p className="mt-1.5 truncate text-[11px] font-bold">{node.name}</p>
+              <p className="truncate text-[9px] solis-muted">{node.subtitle}</p>
+              <p className="mt-1.5 font-mono text-[9px]">
+                <span className="text-orange-500">PV {node.solarKw.toFixed(1)}</span> • {node.loadKw.toFixed(1)} kW
+              </p>
+              <p className="mt-0.5 text-[8px] text-emerald-500">Batt {node.batteryPct.toFixed(0)}% • Tap to zoom</p>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2.5 text-[9px] solis-muted sm:px-4" style={{ borderColor: "var(--solis-border)" }}>
+        <div className="flex min-w-0 items-center gap-2"><ArrowLeftRight className="h-3.5 w-3.5 shrink-0 text-orange-500" /><span className="truncate">{zoomLevel === "house" ? `${selected.name} • Local energy balance` : `Sector C Private Society • ${visibleNodes.length} online nodes + transformer`}</span></div>
         <div className="flex items-center gap-3"><span><ArrowUpRight className="mr-1 inline h-3 w-3 text-emerald-500" />Export</span><span><ArrowDownLeft className="mr-1 inline h-3 w-3 text-cyan-500" />Import</span><span><BatteryCharging className="mr-1 inline h-3 w-3 text-orange-500" />Storage</span></div>
       </div>
     </section>

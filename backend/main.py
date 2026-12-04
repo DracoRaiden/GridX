@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -44,8 +46,11 @@ from schemas import (  # noqa: E402
     LocationResponse,
     ScenarioRequest,
     ScenarioResponse,
+    SimRestoreRequest,
+    SimRestoreResponse,
     SimResetRequest,
     SimResetResponse,
+    SimSnapshotResponse,
     SimTickRequest,
     SimTickResponse,
     VoiceCommandResponse,
@@ -67,6 +72,30 @@ ALLOWED_BILL_MIME_TYPES = {"image/png", "image/jpeg", "image/webp"}
 # Global re-entrant lock serializing all Firebase read-modify-write endpoints so
 # rapid Next.js auto-play polling + simultaneous scenario/voice clicks never race.
 state_lock = threading.RLock()
+_action_cooldowns_s = {
+    "tick": 2.5,
+    "scenario": 3.0,
+    "bill_scan": 8.0,
+    "voice_command": 4.0,
+}
+_action_last_started_at: Dict[str, float] = {}
+
+
+class ActionCooldownError(Exception):
+    def __init__(self, action: str, remaining_s: float) -> None:
+        self.action = action
+        self.remaining_s = remaining_s
+
+
+def _enforce_action_cooldown(action: str) -> None:
+    now = time.monotonic()
+    cooldown_s = _action_cooldowns_s[action]
+    last_started = _action_last_started_at.get(action)
+    if last_started is not None:
+        remaining_s = cooldown_s - (now - last_started)
+        if remaining_s > 0.0:
+            raise ActionCooldownError(action, remaining_s)
+    _action_last_started_at[action] = now
 
 app = FastAPI(
     title="Echo-Grid API",
@@ -74,11 +103,39 @@ app = FastAPI(
     version="1.0.0",
 )
 
-raw_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000")
-allowed_origins = [origin.strip() for origin in raw_origins.split(",") if origin.strip()]
+DEFAULT_CORS_ORIGINS = (
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "https://echo-grid-the-airbnb-of-electricity.vercel.app",
+)
+DEFAULT_CORS_ORIGIN_REGEX = r"^https://[a-z0-9-]+\.vercel\.app$"
+
+
+def _normalize_cors_origin(raw: str) -> str:
+    cleaned = raw.strip().strip("\"'")
+    md_match = re.match(r"^\[(https?://[^\]\s]+)\]\((https?://[^)\s]+)\)$", cleaned, re.IGNORECASE)
+    if md_match:
+        cleaned = md_match.group(1)
+    return cleaned.rstrip("/")
+
+
+raw_origins = os.getenv("ALLOWED_ORIGINS", "")
+parsed_origins = [
+    normalized
+    for normalized in (_normalize_cors_origin(origin) for origin in raw_origins.split(","))
+    if normalized
+]
+has_wildcard_origin = "*" in parsed_origins
+if has_wildcard_origin:
+    allowed_origins = ["*"]
+else:
+    allowed_origins = list(dict.fromkeys([*DEFAULT_CORS_ORIGINS, *parsed_origins]))
+
 raw_origin_regex = os.getenv("ALLOWED_ORIGIN_REGEX", "").strip()
-allowed_origin_regex: Optional[str] = raw_origin_regex or None
-has_wildcard_origin = "*" in allowed_origins
+if raw_origin_regex.lower() in {"none", "off", "false"}:
+    allowed_origin_regex: Optional[str] = None
+else:
+    allowed_origin_regex = raw_origin_regex or DEFAULT_CORS_ORIGIN_REGEX
 
 app.add_middleware(
     CORSMiddleware,
@@ -105,6 +162,21 @@ async def request_validation_exception_handler(
             }
         )
     return JSONResponse(status_code=422, content={"detail": sanitized_errors})
+
+
+@app.exception_handler(ActionCooldownError)
+async def action_cooldown_exception_handler(
+    _request: Request,
+    exc: ActionCooldownError,
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=429,
+        content={
+            "detail": f"Please wait before repeating this {exc.action.replace('_', ' ')} action.",
+            "cooldown_remaining_s": round(exc.remaining_s, 2),
+        },
+        headers={"Retry-After": str(max(1, int(exc.remaining_s + 0.99)))},
+    )
 
 
 @app.exception_handler(Exception)
@@ -181,14 +253,13 @@ def sim_location(payload: LocationRequest) -> LocationResponse:
         step_weather = weather_service.get_step_weather(
             payload.city, step_index, use_live_weather=use_live
         )
-        current_state["grid"]["weather"] = weather_service.to_weather_snapshot(step_weather)
+        weather_snap = weather_service.to_weather_snapshot(step_weather)
+        current_state["grid"]["weather"] = weather_snap
+        current_state["grid"]["use_live_weather"] = use_live
+        firebase_manager.update_state({"grid": current_state["grid"]})
 
-        updated_state, log_events = orchestrator.run_tick(current_state, step_delta=0)
-        firebase_manager.update_state(updated_state)
-
-        weather_snap = updated_state["grid"]["weather"]
-        sim_time = str(updated_state["grid"]["sim_time"])
-        solar_kw = float(updated_state["houses"]["house_a"]["solar_kw"])
+        sim_time = str(current_state["grid"]["sim_time"])
+        solar_kw = float(current_state["houses"]["house_a"]["solar_kw"])
 
         firebase_manager.append_log(
             sim_time,
@@ -199,15 +270,16 @@ def sim_location(payload: LocationRequest) -> LocationResponse:
                 f"({weather_snap['irradiance_wm2']:.0f} W/m², {weather_snap['cloud_cover_pct']:.0f}% clouds, "
                 f"{weather_snap['trend']}, solar {solar_kw:.2f} kW, source={weather_snap['source']})."
             ),
+            {
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "agent": "GRID_GUARDIAN",
+                "inputs": {"city": payload.city, "use_live_weather": use_live},
+                "outputs": weather_snap,
+                "rationale": "Updated weather context without advancing or settling the simulation.",
+                "status": "success",
+                "tool_calls": [],
+            },
         )
-        for event in log_events:
-            firebase_manager.append_log(
-                event["time"],
-                event["agent"],
-                event["action"],
-                event["message"],
-            )
-
         return LocationResponse(
             status="ok",
             city=str(weather_snap["city"]),
@@ -217,7 +289,7 @@ def sim_location(payload: LocationRequest) -> LocationResponse:
 
 
 @app.post("/api/sim/reset", response_model=SimResetResponse, response_model_by_alias=True)
-def sim_reset(_: SimResetRequest = Body(default_factory=SimResetRequest)) -> SimResetResponse:
+def sim_reset(payload: SimResetRequest = Body(default_factory=SimResetRequest)) -> SimResetResponse:
     with state_lock:
         current_state = firebase_manager.get_state()
         current_weather = (current_state.get("grid") or {}).get("weather")
@@ -226,14 +298,32 @@ def sim_reset(_: SimResetRequest = Body(default_factory=SimResetRequest)) -> Sim
             if isinstance(current_weather, dict) and current_weather.get("city")
             else weather_service.get_default_city()
         )
-        selected_live = (
-            str(current_weather.get("source")) != "clear-sky-demo"
-            if isinstance(current_weather, dict)
-            else True
+        selected_live = bool(
+            (current_state.get("grid") or {}).get(
+                "use_live_weather",
+                str(current_weather.get("source")) != "clear-sky-demo"
+                if isinstance(current_weather, dict)
+                else True,
+            )
         )
         initial_dict = build_initial_firebase_state(
             city=selected_city, use_live_weather=selected_live
         ).model_dump(by_alias=True)
+        if not payload.hard_reset:
+            old_houses = current_state.get("houses", {})
+            for house_key, keys in {
+                "house_a": (
+                    "name",
+                    "min_battery_guardrail",
+                    "masjid_donation_kwh",
+                    "digital_twin_profile",
+                ),
+                "house_b": ("name", "max_buy_price_pkr", "digital_twin_profile"),
+            }.items():
+                old_house = old_houses.get(house_key, {}) if isinstance(old_houses, dict) else {}
+                for key in keys:
+                    if key in old_house:
+                        initial_dict["houses"][house_key][key] = old_house[key]
         initial_dict["grid"]["active_scenario"] = "NONE"
         initial_dict["grid"]["kunda_alert"] = {
             "detected": False,
@@ -250,9 +340,25 @@ def sim_reset(_: SimResetRequest = Body(default_factory=SimResetRequest)) -> Sim
         )
 
 
+@app.get("/api/sim/snapshot", response_model=SimSnapshotResponse, response_model_by_alias=True)
+def sim_snapshot() -> SimSnapshotResponse:
+    with state_lock:
+        return SimSnapshotResponse(
+            state=FirebaseRootState.model_validate(firebase_manager.get_state())
+        )
+
+
+@app.post("/api/sim/restore", response_model=SimRestoreResponse, response_model_by_alias=True)
+def sim_restore(payload: SimRestoreRequest) -> SimRestoreResponse:
+    with state_lock:
+        restored = firebase_manager.restore_state(payload.state.model_dump(by_alias=True))
+        return SimRestoreResponse(state=FirebaseRootState.model_validate(restored))
+
+
 @app.post("/api/sim/tick", response_model=SimTickResponse, response_model_by_alias=True)
 def sim_tick(payload: SimTickRequest = Body(default_factory=SimTickRequest)) -> SimTickResponse:
     with state_lock:
+        _enforce_action_cooldown("tick")
         current_state = firebase_manager.get_state()
         updated_state, log_events = orchestrator.run_tick(
             current_state,
@@ -268,6 +374,7 @@ def sim_tick(payload: SimTickRequest = Body(default_factory=SimTickRequest)) -> 
                 event["agent"],
                 event["action"],
                 event["message"],
+                event.get("receipt"),
             )
             logs_added.append(AgentLog(**event))
 
@@ -283,6 +390,7 @@ def sim_tick(payload: SimTickRequest = Body(default_factory=SimTickRequest)) -> 
 @app.post("/api/sim/scenario", response_model=ScenarioResponse)
 def sim_scenario(payload: ScenarioRequest) -> ScenarioResponse:
     with state_lock:
+        _enforce_action_cooldown("scenario")
         current_state = firebase_manager.get_state()
         updated_state, log_events = orchestrator.run_scenario(
             current_state,
@@ -297,6 +405,7 @@ def sim_scenario(payload: ScenarioRequest) -> ScenarioResponse:
                 event["agent"],
                 event["action"],
                 event["message"],
+                event.get("receipt"),
             )
 
         active_scenario = updated_state["grid"]["active_scenario"]
@@ -361,6 +470,7 @@ async def agent_bill_scan(
 
     def _locked_bill_scan() -> Dict[str, Any]:
         with state_lock:
+            _enforce_action_cooldown("bill_scan")
             return scan_and_audit_bill(
                 firebase_manager,
                 llm_client,
@@ -420,6 +530,7 @@ async def agent_voice_command(
 
     def _locked_voice_command() -> Dict[str, Any]:
         with state_lock:
+            _enforce_action_cooldown("voice_command")
             return process_voice_command(
                 firebase_manager,
                 llm_client,

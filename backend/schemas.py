@@ -58,6 +58,7 @@ class GridState(BaseModel):
     active_scenario: ActiveScenario = "NONE"
     kunda_alert: KundaAlert = Field(default_factory=KundaAlert)
     weather: Optional[WeatherSnapshot] = None
+    use_live_weather: bool = True
 
 
 class DigitalTwinProfile(BaseModel):
@@ -132,6 +133,15 @@ class AgentLog(BaseModel):
     agent: str
     action: str
     message: str
+    receipt: Optional[Dict[str, Any]] = None
+
+
+class DispatchTicket(BaseModel):
+    incident_id: str
+    incident_type: Literal["KUNDA_THEFT", "TRANSFORMER_OVERLOAD"]
+    status: Literal["ACTIVE", "CLEARED"] = "ACTIVE"
+    created_at: str
+    details: str
 
 
 class FirebaseRootState(BaseModel):
@@ -142,6 +152,7 @@ class FirebaseRootState(BaseModel):
     society_metrics: SocietyMetrics = Field(default_factory=SocietyMetrics)
     active_trade: ActiveTrade = Field(default_factory=ActiveTrade)
     logs: Dict[str, AgentLog] = Field(default_factory=dict)
+    dispatch_tickets: List[DispatchTicket] = Field(default_factory=list)
 
 
 def build_initial_firebase_state(
@@ -158,7 +169,7 @@ def build_initial_firebase_state(
     weather_snap = WeatherSnapshot.model_validate(weather_service.to_weather_snapshot(step_weather))
 
     return FirebaseRootState(
-        grid=GridState(weather=weather_snap),
+        grid=GridState(weather=weather_snap, use_live_weather=use_live_weather),
         houses=HousesState(),
         society_metrics=SocietyMetrics(),
         active_trade=ActiveTrade(),
@@ -200,7 +211,7 @@ class LocationResponse(BaseModel):
 
 
 class SimResetRequest(BaseModel):
-    pass
+    hard_reset: bool = False
 
 
 class SimResetResponse(BaseModel):
@@ -211,9 +222,22 @@ class SimResetResponse(BaseModel):
     state: FirebaseRootState
 
 
+class SimSnapshotResponse(BaseModel):
+    state: FirebaseRootState
+
+
+class SimRestoreRequest(BaseModel):
+    state: FirebaseRootState
+
+
+class SimRestoreResponse(BaseModel):
+    status: str = "restored"
+    state: FirebaseRootState
+
+
 class SimTickRequest(BaseModel):
     step_delta: int = Field(default=1, ge=1, le=48)
-    weather_location: WeatherLocation = "Swabi"
+    weather_location: Optional[WeatherLocation] = None
 
 
 class SimTickResponse(BaseModel):
@@ -228,7 +252,7 @@ class SimTickResponse(BaseModel):
 
 class ScenarioRequest(BaseModel):
     type: ScenarioType
-    weather_location: WeatherLocation = "Swabi"
+    weather_location: Optional[WeatherLocation] = None
 
 
 class ScenarioResponse(BaseModel):

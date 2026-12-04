@@ -13,10 +13,17 @@ export interface HouseholdGuardrails {
   sourceLabel?: string;
 }
 
+interface GuardrailValues {
+  minBatteryGuardrailPct: number;
+  maxBuyPricePkr: number;
+  masjidDonationKwh: number;
+}
+
 interface Props {
   notify: (message: string, type?: "success" | "error") => void;
   digitalTwinProfile?: DigitalTwinProfile | null;
   onDigitalTwinProfileChange?: (profile: DigitalTwinProfile) => void;
+  pauseRequested?: boolean;
   houseName?: string;
   guardrails?: HouseholdGuardrails;
 }
@@ -36,21 +43,14 @@ export default function DaySimulationPanel({
   notify,
   digitalTwinProfile,
   onDigitalTwinProfileChange,
+  pauseRequested = false,
   houseName,
   guardrails,
 }: Props) {
   const [inputs, setInputs] = useState(DEMO_VALUES);
   const [inputSource, setInputSource] = useState("Demo values");
-  const [minBatteryGuardrailPct, setMinBatteryGuardrailPct] = useState(
-    guardrails?.minBatteryGuardrail ?? 30
-  );
-  const [maxBuyPricePkr, setMaxBuyPricePkr] = useState(
-    guardrails?.maxBuyPricePkr ?? 45
-  );
-  const [masjidDonationKwh, setMasjidDonationKwh] = useState(
-    guardrails?.masjidDonationKwh ?? 0
-  );
-  const [guardrailCustomized, setGuardrailCustomized] = useState(false);
+  const [billGuardrailDefaults, setBillGuardrailDefaults] = useState<GuardrailValues | null>(null);
+  const [guardrailOverrides, setGuardrailOverrides] = useState<Partial<GuardrailValues>>({});
   const [step, setStep] = useState(0);
   const [running, setRunning] = useState(false);
   const [billLoading, setBillLoading] = useState(false);
@@ -60,13 +60,17 @@ export default function DaySimulationPanel({
   const syncedMinBatt = guardrails?.minBatteryGuardrail ?? 30;
   const syncedMaxBuy = guardrails?.maxBuyPricePkr ?? 45;
   const syncedCharity = guardrails?.masjidDonationKwh ?? 0;
-
-  useEffect(() => {
-    if (guardrailCustomized) return;
-    setMinBatteryGuardrailPct(syncedMinBatt);
-    setMaxBuyPricePkr(syncedMaxBuy);
-    setMasjidDonationKwh(syncedCharity);
-  }, [syncedMinBatt, syncedMaxBuy, syncedCharity, guardrailCustomized]);
+  const minBatteryGuardrailPct =
+    guardrailOverrides.minBatteryGuardrailPct ??
+    billGuardrailDefaults?.minBatteryGuardrailPct ??
+    syncedMinBatt;
+  const maxBuyPricePkr =
+    guardrailOverrides.maxBuyPricePkr ?? billGuardrailDefaults?.maxBuyPricePkr ?? syncedMaxBuy;
+  const masjidDonationKwh =
+    guardrailOverrides.masjidDonationKwh ??
+    billGuardrailDefaults?.masjidDonationKwh ??
+    syncedCharity;
+  const guardrailCustomized = Object.keys(guardrailOverrides).length > 0;
 
   const result = useMemo(
     () =>
@@ -79,7 +83,8 @@ export default function DaySimulationPanel({
     [inputs, minBatteryGuardrailPct, maxBuyPricePkr, masjidDonationKwh]
   );
   const finished = step >= 48;
-  const isPlaying = running && !finished;
+  const shouldPausePlayback = pauseRequested || billLoading;
+  const isPlaying = running && !finished && !shouldPausePlayback;
   const visibleTransactions = result.transactions.filter(transaction => transaction.step < step).reverse();
 
   useEffect(() => {
@@ -104,6 +109,7 @@ export default function DaySimulationPanel({
   }, [digitalTwinProfile]);
 
   const start = () => {
+    if (shouldPausePlayback) return;
     if (finished) setStep(0);
     setRunning(true);
   };
@@ -133,9 +139,12 @@ export default function DaySimulationPanel({
         dailyProductionKwh: bill.digital_twin_profile.daily_production_kwh,
         dailyConsumptionKwh: bill.digital_twin_profile.daily_consumption_kwh,
       });
-      setMinBatteryGuardrailPct(bill.recommended_guardrails.min_battery_guardrail);
-      setMaxBuyPricePkr(bill.recommended_guardrails.max_buy_price_pkr);
-      setGuardrailCustomized(false);
+      setBillGuardrailDefaults({
+        minBatteryGuardrailPct: bill.recommended_guardrails.min_battery_guardrail,
+        maxBuyPricePkr: bill.recommended_guardrails.max_buy_price_pkr,
+        masjidDonationKwh: syncedCharity,
+      });
+      setGuardrailOverrides({});
       setInputSource(`Bill estimate • ${bill.digital_twin_profile.utility_provider}`);
       reset();
       notify("Bill totals and AI guardrails loaded into simulator");
@@ -201,9 +210,9 @@ export default function DaySimulationPanel({
           </section>
 
           <section aria-labelledby="timelapse-title" className="space-y-4">
-            <div className="flex items-center justify-between gap-3"><div><h3 id="timelapse-title" className="text-sm font-bold">2. Run the day</h3><p className="mt-1 text-[10px] solis-muted">48 half-hour steps • 06:00 to 05:30</p></div><div className="flex gap-2">
-              <button type="button" onClick={reset} title="Reset day" className="grid h-9 w-9 cursor-pointer place-items-center rounded-lg border solis-muted hover:text-orange-500" style={{ borderColor: "var(--solis-border)" }}><RotateCcw className="h-3.5 w-3.5" /></button>
-              <button type="button" onClick={() => isPlaying ? setRunning(false) : start()} className="flex cursor-pointer items-center gap-2 rounded-lg bg-orange-500 px-4 py-2.5 text-[10px] font-bold text-white hover:bg-orange-400">{isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}{isPlaying ? "Pause" : finished ? "Replay day" : step > 0 ? "Resume day" : "Run day simulation"}</button>
+            <div className="flex flex-wrap items-center justify-between gap-2.5"><div><h3 id="timelapse-title" className="text-sm font-bold">2. Run the day</h3><p className="mt-1 text-[10px] solis-muted">48 half-hour steps • 06:00 to 05:30</p></div><div className="flex w-full gap-2 sm:w-auto">
+              <button type="button" onClick={reset} title="Reset day" className="grid h-10 w-10 shrink-0 cursor-pointer place-items-center rounded-lg border solis-muted hover:text-orange-500 sm:h-9 sm:w-9" style={{ borderColor: "var(--solis-border)" }}><RotateCcw className="h-3.5 w-3.5" /></button>
+              <button type="button" disabled={shouldPausePlayback} onClick={() => isPlaying ? setRunning(false) : start()} className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg bg-orange-500 px-4 py-2.5 text-[11px] font-bold text-white hover:bg-orange-400 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none sm:text-[10px]">{isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}{shouldPausePlayback ? "Paused for Guided Flow" : isPlaying ? "Pause" : finished ? "Replay day" : step > 0 ? "Resume day" : "Run day simulation"}</button>
             </div></div>
             <div className="rounded-2xl border p-4 sm:p-5" style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}>
               <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-[9px] font-bold uppercase tracking-widest solis-muted">Simulated local time</p><p className="mt-1 font-mono text-3xl font-black">{clockTime(step)}</p></div><div className="text-right"><p className="text-[9px] solis-muted">{step} / 48 half-hour steps</p><p className="mt-1 text-xs font-bold">{Math.round((step / 48) * 100)}% complete</p></div></div>
@@ -246,10 +255,8 @@ export default function DaySimulationPanel({
               <button
                 type="button"
                 onClick={() => {
-                  setGuardrailCustomized(false);
-                  setMinBatteryGuardrailPct(syncedMinBatt);
-                  setMaxBuyPricePkr(syncedMaxBuy);
-                  setMasjidDonationKwh(syncedCharity);
+                  setGuardrailOverrides({});
+                  setBillGuardrailDefaults(null);
                   reset();
                   notify("Guardrails restored to synced defaults");
                 }}
@@ -280,8 +287,10 @@ export default function DaySimulationPanel({
               step={5}
               value={minBatteryGuardrailPct}
               onChange={(event) => {
-                setMinBatteryGuardrailPct(Number(event.target.value));
-                setGuardrailCustomized(true);
+                setGuardrailOverrides(current => ({
+                  ...current,
+                  minBatteryGuardrailPct: Number(event.target.value),
+                }));
                 reset();
               }}
               aria-label="Minimum battery reserve guardrail percentage"
@@ -311,8 +320,10 @@ export default function DaySimulationPanel({
               step={1}
               value={maxBuyPricePkr}
               onChange={(event) => {
-                setMaxBuyPricePkr(Number(event.target.value));
-                setGuardrailCustomized(true);
+                setGuardrailOverrides(current => ({
+                  ...current,
+                  maxBuyPricePkr: Number(event.target.value),
+                }));
                 reset();
               }}
               aria-label="Maximum buy price guardrail in PKR per kWh"
@@ -342,8 +353,10 @@ export default function DaySimulationPanel({
               step={0.5}
               value={masjidDonationKwh}
               onChange={(event) => {
-                setMasjidDonationKwh(Number(event.target.value));
-                setGuardrailCustomized(true);
+                setGuardrailOverrides(current => ({
+                  ...current,
+                  masjidDonationKwh: Number(event.target.value),
+                }));
                 reset();
               }}
               aria-label="Masjid charity donation pledge in kWh per day"
@@ -359,15 +372,15 @@ export default function DaySimulationPanel({
       </section>
 
       <div className="grid items-start gap-4 xl:grid-cols-2">
-        <section className="solis-card p-5">
-          <div className="flex items-center justify-between gap-3"><div><h3 className="text-sm font-bold">Settled energy trades</h3><p className="mt-1 text-[10px] solis-muted">Complete ledger • newest first • demo counterparties are estimated, not live neighborhood nodes.</p></div><Zap className="h-4 w-4 text-orange-500" /></div>
-          {visibleTransactions.length ? <div className="mt-4 max-h-80 overflow-auto"><table className="w-full min-w-[400px] text-left text-[10px]"><thead className="sticky top-0 solis-muted" style={{ background: "var(--solis-panel)" }}><tr><th className="pb-2 font-medium">Time</th><th className="pb-2 font-medium">Action</th><th className="pb-2 text-right font-medium">Units</th><th className="pb-2 text-right font-medium">Rate</th><th className="pb-2 text-right font-medium">Cashflow</th></tr></thead><tbody>{visibleTransactions.map((transaction, index) => <tr key={`${transaction.step}-${transaction.direction}-${index}`} className="border-t" style={{ borderColor: "var(--solis-border)" }}><td className="py-2.5 font-mono">{transaction.time}</td><td className={transaction.direction === "SOLD" ? "py-2.5 font-bold text-emerald-500" : "py-2.5 font-bold text-cyan-500"}>{transaction.direction}</td><td className="py-2.5 text-right font-mono">{transaction.kwh.toFixed(2)} kWh</td><td className="py-2.5 text-right font-mono">Rs. {transaction.pricePkr.toFixed(2)}</td><td className="py-2.5 text-right font-mono">{transaction.direction === "SOLD" ? `+${money(transaction.sellerNetPkr)}` : `-${money(transaction.kwh * transaction.pricePkr)}`}</td></tr>)}</tbody></table></div> : <div className="mt-4 rounded-xl border border-dashed p-5 text-center text-[10px] solis-muted" style={{ borderColor: "var(--solis-border)" }}>Run the timelapse to reveal simulated settled trades.</div>}
+        <section className="solis-card p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-3"><div><h3 className="text-sm font-bold">Settled energy trades</h3><p className="mt-1 text-[10px] solis-muted">Complete ledger • newest first • demo counterparties are estimated, not live neighborhood nodes.</p></div><Zap className="h-4 w-4 shrink-0 text-orange-500" /></div>
+          {visibleTransactions.length ? <div className="mt-4 max-h-80 overflow-auto"><table className="w-full min-w-[360px] text-left text-[10px]"><thead className="sticky top-0 solis-muted" style={{ background: "var(--solis-panel)" }}><tr><th className="pb-2 font-medium">Time</th><th className="pb-2 font-medium">Action</th><th className="pb-2 text-right font-medium">Units</th><th className="pb-2 text-right font-medium">Rate</th><th className="pb-2 text-right font-medium">Cashflow</th></tr></thead><tbody>{visibleTransactions.map((transaction, index) => <tr key={`${transaction.step}-${transaction.direction}-${index}`} className="border-t" style={{ borderColor: "var(--solis-border)" }}><td className="py-2.5 font-mono">{transaction.time}</td><td className={transaction.direction === "SOLD" ? "py-2.5 font-bold text-emerald-500" : "py-2.5 font-bold text-cyan-500"}>{transaction.direction}</td><td className="py-2.5 text-right font-mono">{transaction.kwh.toFixed(2)} kWh</td><td className="py-2.5 text-right font-mono">Rs. {transaction.pricePkr.toFixed(2)}</td><td className="py-2.5 text-right font-mono">{transaction.direction === "SOLD" ? `+${money(transaction.sellerNetPkr)}` : `-${money(transaction.kwh * transaction.pricePkr)}`}</td></tr>)}</tbody></table></div> : <div className="mt-4 rounded-xl border border-dashed p-5 text-center text-[10px] solis-muted" style={{ borderColor: "var(--solis-border)" }}>Run the timelapse to reveal simulated settled trades.</div>}
         </section>
 
-        <section className="solis-card p-5">
+        <section className="solis-card p-4 sm:p-5">
           <div className="flex items-center gap-2"><HelpCircle className="h-4 w-4 text-orange-500" /><h3 className="text-sm font-bold">End-of-day comparison</h3></div>
           {!finished ? <div className="mt-4 rounded-xl border border-dashed p-5 text-center text-[10px] solis-muted" style={{ borderColor: "var(--solis-border)" }}>Complete all 48 steps to reconcile the net-metering baseline against the simulated trades.</div> : <>
-            <div className="mt-4 grid grid-cols-2 gap-3">
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="rounded-xl border p-3" style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}><p className="text-[9px] solis-muted">Normal grid / net-metering</p><p className="mt-1 font-mono text-lg font-bold">{money(result.baselineNetPkr)}</p><p className="mt-1 text-[9px] solis-muted">Compared with grid imports and Rs. 11 export credit</p></div>
               <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3"><p className="text-[9px] solis-muted">Simulated local trading</p><p className="mt-1 font-mono text-lg font-bold">{money(result.finalNetPkr)}</p><p className="mt-1 text-[9px] solis-muted">After the stated trading fees</p></div>
             </div>

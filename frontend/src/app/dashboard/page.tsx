@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ArrowDownLeft,
@@ -26,8 +26,8 @@ import {
   Zap,
 } from "lucide-react";
 import { isFirebaseConfigured } from "@/lib/firebase";
-import { clearSyncedBill, resolveHouseIdentity, useSyncedBill } from "@/lib/billSync";
-import { WEATHER_LOCATIONS, type BillAuditResponse, type DigitalTwinProfile, type WeatherLocation } from "@/types/grid";
+import { resolveHouseIdentity, clearSyncedBill, useSyncedBill } from "@/lib/billSync";
+import { WEATHER_LOCATIONS, type BillAuditResponse, type DigitalTwinProfile, type FirebaseRootState, type WeatherLocation } from "@/types/grid";
 import { useGridRealtime } from "@/hooks/useGridRealtime";
 import type { DashboardView } from "@/lib/dashboard";
 import type { ToastState } from "@/components/ToastBanner";
@@ -52,9 +52,10 @@ import AgentReasoningTerminal from "@/components/AgentReasoningTerminal";
 import StakeholderCards from "@/components/StakeholderCards";
 import BillScannerModal from "@/components/BillScannerModal";
 import ToastBanner from "@/components/ToastBanner";
-import DaySimulationPanel from "@/components/DaySimulationPanel";
+import TryItYourselfPage from "@/components/TryItYourselfPage";
 import DemoDocumentation from "@/components/DemoDocumentation";
 import VoiceCommandBar from "@/components/VoiceCommandBar";
+import GuidedTourOverlay, { type GuidedTourStep } from "@/components/GuidedTourOverlay";
 
 const viewTitles: Record<DashboardView, string> = {
   overview: "Dashboard",
@@ -89,6 +90,7 @@ const STATIC_FALLBACK_MONTH = "2026-01";
 
 export default function DashboardPage() {
   const realtime = useGridRealtime();
+  const refreshRealtime = realtime.refresh;
   const syncedBill = useSyncedBill();
   const [role, setRole] = useState<"resident" | "manager">("resident");
   const [view, setView] = useState<DashboardView>("overview");
@@ -99,6 +101,11 @@ export default function DashboardPage() {
   const [digitalTwinProfile, setDigitalTwinProfile] = useState<DigitalTwinProfile | null>(null);
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [billOpen, setBillOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [tourStartToken, setTourStartToken] = useState(0);
+  const [guidedTourActive, setGuidedTourActive] = useState(false);
+  const [guidedTourStep, setGuidedTourStep] = useState<GuidedTourStep | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [clockNow, setClockNow] = useState<Date>(STATIC_FALLBACK_NOW);
   const [clockHydrated, setClockHydrated] = useState(false);
@@ -121,33 +128,40 @@ export default function DashboardPage() {
   const handleBillAuditComplete = useCallback((result: BillAuditResponse) => {
     setDigitalTwinProfile(result.digital_twin_profile);
   }, []);
+  const handleTourStateChange = useCallback((active: boolean, step: GuidedTourStep | null) => {
+    setGuidedTourActive(active);
+    setGuidedTourStep(step);
+  }, []);
+  const handleTourRestore = useCallback((state: FirebaseRootState) => {
+    const cityKey = state.grid.weather?.city?.toLowerCase();
+    const restoredCity: Record<string, WeatherLocation> = {
+      swabi: "Swabi",
+      peshawar: "Peshawar",
+      lahore: "Lahore",
+      islamabad: "Islamabad",
+    };
+    if (cityKey && restoredCity[cityKey]) setWeatherLocation(restoredCity[cityKey]);
+  }, []);
 
   const handleManualRefresh = useCallback(async () => {
-    const res = await realtime.refresh();
-    setClockNow(new Date());
-    if (res.ok) {
+    try {
+      const res = await refreshRealtime();
+      setClockNow(new Date());
       notify(
         res.source === "firebase"
           ? "Pulled latest telemetry from smart device"
-          : res.source === "api"
-            ? "Synced latest device telemetry from server"
-            : "Device telemetry refreshed"
+          : "Synced latest device telemetry from server"
       );
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not refresh device telemetry.", "error");
     }
-  }, [realtime, notify]);
+  }, [refreshRealtime, notify]);
 
   const handleToggleAutoRefresh = useCallback(() => {
-    setAutoRefresh((prev) => {
-      const next = !prev;
-      if (next) {
-        void realtime.refresh().then(() => setClockNow(new Date()));
-        notify("Auto-sync enabled — pulling device data every 15s");
-      } else {
-        notify("Auto-sync paused");
-      }
-      return next;
-    });
-  }, [realtime, notify]);
+    const next = !autoRefresh;
+    setAutoRefresh(next);
+    notify(next ? "Auto-sync enabled — pulling device data every 15s" : "Auto-sync paused");
+  }, [autoRefresh, notify]);
 
   useEffect(() => {
     const now = new Date();
@@ -169,11 +183,29 @@ export default function DashboardPage() {
 
   useEffect(() => {
     if (!autoRefresh) return;
+    let active = true;
+    const pullLatest = async () => {
+      try {
+        await refreshRealtime();
+        if (active) setClockNow(new Date());
+      } catch (error) {
+        if (!active) return;
+        setAutoRefresh(false);
+        notify(
+          `Auto-sync stopped: ${error instanceof Error ? error.message : "Could not refresh device telemetry."}`,
+          "error"
+        );
+      }
+    };
+    void pullLatest();
     const poller = window.setInterval(() => {
-      void realtime.refresh().then(() => setClockNow(new Date()));
+      void pullLatest();
     }, 15000);
-    return () => window.clearInterval(poller);
-  }, [autoRefresh, realtime]);
+    return () => {
+      active = false;
+      window.clearInterval(poller);
+    };
+  }, [autoRefresh, notify, refreshRealtime]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -239,20 +271,23 @@ export default function DashboardPage() {
     return () => window.clearTimeout(timeout);
   }, [toast]);
 
+  const managerStageRef = useRef<HTMLDivElement | null>(null);
+
   const inspectNode = (nodeId: string) => {
     setSelectedNodeId(nodeId);
     setZoomLevel("house");
     setView("nodes");
     window.history.replaceState(null, "", `/dashboard?view=nodes&node=${encodeURIComponent(nodeId)}`);
+    managerStageRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
   const selectNeighborhoodNode = (nodeId: string) => {
     setSelectedNodeId(nodeId);
     window.history.replaceState(null, "", `/dashboard?view=nodes&node=${encodeURIComponent(nodeId)}`);
   };
-  const goToView = (nextView: DashboardView) => {
+  const goToView = useCallback((nextView: DashboardView) => {
     setView(nextView);
     setBillOpen(false);
-  };
+  }, []);
   const handleBillSynced = useCallback((audit: BillAuditResponse) => {
     const targetNode = audit.target_house === "house_b" || (audit.role === "CONSUMER" && (audit.exported_solar_kwh ?? 0) <= 0)
       ? "house_b"
@@ -504,12 +539,15 @@ export default function DashboardPage() {
   })() : null;
 
   return (
-    <div data-theme={theme} className="solis-app flex">
+    <div data-theme={theme} className="solis-app flex min-h-screen w-full overflow-x-clip">
       <SolisSidebar
         active={view}
         onNavigate={goToView}
         role={role}
         residentName={residentIdentity.isFromBill ? residentDisplayName : undefined}
+        mobileOpen={mobileMenuOpen}
+        onMobileOpen={() => setMobileMenuOpen(true)}
+        onMobileClose={() => setMobileMenuOpen(false)}
       />
       <div className="min-w-0 flex-1">
         <TopControlBar
@@ -518,8 +556,14 @@ export default function DashboardPage() {
           title={dashboardTitle}
           theme={theme}
           onThemeToggle={() => setTheme(value => value === "dark" ? "light" : "dark")}
+          onMenuOpen={() => setMobileMenuOpen(true)}
+          weatherLocation={weatherLocation}
+          onWeatherLocationChange={setWeatherLocation}
+          onGuidedTourStart={() => setTourStartToken(token => token + 1)}
+          guidedTourActive={guidedTourActive}
+          guidedTourStep={guidedTourStep}
         />
-        <main className="mx-auto max-w-[1720px] space-y-4 p-4 lg:p-5">
+        <main className="mx-auto max-w-[1720px] space-y-4 p-3 pb-24 sm:p-4 sm:pb-24 md:pb-5 lg:p-5">
           {/* DASHBOARD: Residential User (House + Refresh -> Current Usage w/ Date & Period -> Chart Analysis -> Quick Actions -> Bill Sync) */}
           {isResident && view === "overview" && (
             <div className="space-y-4">
@@ -545,28 +589,28 @@ export default function DashboardPage() {
               />
 
               {/* 2. Current Usage Tab: Date / Date-Range Picker + Day / Week / Month Selector */}
-              <section className="solis-card p-4 sm:p-5">
+              <section className="solis-card p-3.5 sm:p-5">
                 <div
-                  className="flex flex-wrap items-center justify-between gap-3 border-b pb-3.5"
+                  className="flex flex-col gap-3 border-b pb-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
                   style={{ borderColor: "var(--solis-border)" }}
                 >
                   {/* Control 1: Date / Date Range Picker */}
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                     <button
                       type="button"
                       onClick={() => handleStepDate(-1)}
                       aria-label={`Previous ${usageGranularity}`}
-                      className="grid h-9 w-9 cursor-pointer place-items-center rounded-xl border solis-muted transition hover:border-orange-500/50 hover:text-orange-400"
+                      className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-xl border solis-muted transition hover:border-orange-500/50 hover:text-orange-400"
                       style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
                     >
                       <ChevronLeft className="h-4 w-4" />
                     </button>
 
                     <div
-                      className="flex flex-wrap items-center gap-2 rounded-xl border px-3 py-1.5"
+                      className="flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border px-2.5 py-1.5 sm:flex-none sm:px-3"
                       style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
                     >
-                      <Calendar className="h-3.5 w-3.5 text-orange-400" />
+                      <Calendar className="h-3.5 w-3.5 shrink-0 text-orange-400" />
                       {usageGranularity === "day" && (
                         <input
                           type="date"
@@ -576,11 +620,11 @@ export default function DashboardPage() {
                             if (event.target.value) setSelectedDate(event.target.value);
                           }}
                           aria-label="Choose date"
-                          className="cursor-pointer bg-transparent font-mono text-xs font-semibold outline-none"
+                          className="min-w-0 cursor-pointer bg-transparent font-mono text-xs font-semibold outline-none"
                         />
                       )}
                       {usageGranularity === "week" && (
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex flex-wrap items-center justify-center gap-1.5">
                           <input
                             type="date"
                             value={rangeStart}
@@ -589,7 +633,7 @@ export default function DashboardPage() {
                               if (event.target.value) setRangeStart(event.target.value);
                             }}
                             aria-label="Choose start date"
-                            className="cursor-pointer bg-transparent font-mono text-xs font-semibold outline-none"
+                            className="w-[118px] cursor-pointer bg-transparent font-mono text-[11px] font-semibold outline-none sm:w-auto sm:text-xs"
                           />
                           <span className="text-xs solis-muted">–</span>
                           <input
@@ -601,7 +645,7 @@ export default function DashboardPage() {
                               if (event.target.value) setRangeEnd(event.target.value);
                             }}
                             aria-label="Choose end date"
-                            className="cursor-pointer bg-transparent font-mono text-xs font-semibold outline-none"
+                            className="w-[118px] cursor-pointer bg-transparent font-mono text-[11px] font-semibold outline-none sm:w-auto sm:text-xs"
                           />
                         </div>
                       )}
@@ -614,7 +658,7 @@ export default function DashboardPage() {
                             if (event.target.value) setSelectedMonth(event.target.value);
                           }}
                           aria-label="Choose month"
-                          className="cursor-pointer bg-transparent font-mono text-xs font-semibold outline-none"
+                          className="min-w-0 cursor-pointer bg-transparent font-mono text-xs font-semibold outline-none"
                         />
                       )}
                     </div>
@@ -624,7 +668,7 @@ export default function DashboardPage() {
                       onClick={() => handleStepDate(1)}
                       disabled={!canStepForward}
                       aria-label={`Next ${usageGranularity}`}
-                      className="grid h-9 w-9 cursor-pointer place-items-center rounded-xl border solis-muted transition hover:border-orange-500/50 hover:text-orange-400 disabled:cursor-not-allowed disabled:opacity-40"
+                      className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-xl border solis-muted transition hover:border-orange-500/50 hover:text-orange-400 disabled:cursor-not-allowed disabled:opacity-40"
                       style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
                     >
                       <ChevronRight className="h-4 w-4" />
@@ -643,7 +687,7 @@ export default function DashboardPage() {
 
                   {/* Control 2: Day / Week / Month Selector */}
                   <div
-                    className="inline-flex items-center rounded-xl border p-1"
+                    className="grid w-full grid-cols-3 items-center rounded-xl border p-1 sm:inline-flex sm:w-auto"
                     style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
                     role="group"
                     aria-label="Usage timeframe granularity"
@@ -658,8 +702,9 @@ export default function DashboardPage() {
                       <button
                         key={id}
                         type="button"
+                        aria-pressed={usageGranularity === id}
                         onClick={() => setUsageGranularity(id)}
-                        className={`cursor-pointer rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+                        className={`cursor-pointer rounded-lg px-3.5 py-2 text-xs font-bold transition sm:py-1.5 ${
                           usageGranularity === id
                             ? "bg-orange-500 text-white shadow-sm"
                             : "solis-muted hover:text-[var(--solis-text)]"
@@ -672,7 +717,7 @@ export default function DashboardPage() {
                 </div>
 
                 {/* Usage Stat Cards under the Date & Granularity Controls */}
-                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+                <div className="mt-3.5 grid grid-cols-2 gap-2.5 sm:mt-4 sm:grid-cols-3 sm:gap-3 xl:grid-cols-6">
                   {[
                     {
                       label: `${yieldPeriodPrefix} Yield`,
@@ -741,20 +786,20 @@ export default function DashboardPage() {
                 <button
                   type="button"
                   onClick={() => goToView("simulator")}
-                  className="solis-card group flex w-full cursor-pointer items-center justify-between gap-4 p-4 text-left transition hover:border-orange-500/50"
+                  className="solis-card group flex w-full cursor-pointer flex-col justify-between gap-3 p-4 text-left transition hover:border-orange-500/50 sm:flex-row sm:items-center sm:gap-4"
                 >
-                  <div className="flex items-center gap-3.5">
+                  <div className="flex items-center gap-3">
                     <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-orange-500/15 text-orange-400 transition group-hover:scale-105">
                       <Play className="h-5 w-5" />
                     </span>
-                    <div>
+                    <div className="min-w-0">
                       <b className="block text-sm font-bold">Try it Yourself</b>
-                      <span className="mt-0.5 block text-[11px] solis-muted">
+                      <span className="mt-0.5 block text-[11px] leading-4 solis-muted">
                         Run a 24-hour energy day simulation and configure your household AI guardrails.
                       </span>
                     </div>
                   </div>
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-orange-500 px-3 py-2 text-[10px] font-bold text-white transition group-hover:bg-orange-400">
+                  <span className="inline-flex w-full shrink-0 items-center justify-center gap-1 rounded-lg bg-orange-500 px-3 py-2 text-[11px] font-bold text-white transition group-hover:bg-orange-400 sm:w-auto sm:text-[10px]">
                     <span>Launch</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </span>
@@ -763,20 +808,20 @@ export default function DashboardPage() {
                 <button
                   type="button"
                   onClick={() => goToView("assistant")}
-                  className="solis-card group flex w-full cursor-pointer items-center justify-between gap-4 p-4 text-left transition hover:border-emerald-500/50"
+                  className="solis-card group flex w-full cursor-pointer flex-col justify-between gap-3 p-4 text-left transition hover:border-emerald-500/50 sm:flex-row sm:items-center sm:gap-4"
                 >
-                  <div className="flex items-center gap-3.5">
+                  <div className="flex items-center gap-3">
                     <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-emerald-500/15 text-emerald-400 transition group-hover:scale-105">
                       <Mic className="h-5 w-5" />
                     </span>
-                    <div>
+                    <div className="min-w-0">
                       <b className="block text-sm font-bold">Talk to Assistant</b>
-                      <span className="mt-0.5 block text-[11px] solis-muted">
+                      <span className="mt-0.5 block text-[11px] leading-4 solis-muted">
                         Live Urdu &amp; English voice call to ask about your energy usage or update settings.
                       </span>
                     </div>
                   </div>
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-[10px] font-bold text-emerald-400 transition group-hover:bg-emerald-500/25">
+                  <span className="inline-flex w-full shrink-0 items-center justify-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-[11px] font-bold text-emerald-400 transition group-hover:bg-emerald-500/25 sm:w-auto sm:text-[10px]">
                     <span>Start Call</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </span>
@@ -786,16 +831,16 @@ export default function DashboardPage() {
               {/* 5. Bill Sync Details Under Quick Actions */}
               {syncedBillBanner || (
                 <section
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed p-4"
+                  className="flex flex-col justify-between gap-3 rounded-2xl border border-dashed p-4 sm:flex-row sm:items-center"
                   style={{ borderColor: "var(--solis-border)", background: "var(--solis-panel)" }}
                 >
                   <div className="flex items-center gap-3">
-                    <span className="grid h-10 w-10 place-items-center rounded-xl bg-orange-500/10 text-orange-500">
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-orange-500/10 text-orange-500">
                       <ScanLine className="h-5 w-5" />
                     </span>
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-xs font-bold">No Electricity Bill Synced Yet</p>
-                      <p className="mt-0.5 text-[10px] solis-muted">
+                      <p className="mt-0.5 text-[10px] leading-4 solis-muted">
                         Scan your PESCO or LESCO bill and click Sync Bill to Dashboard to personalize your home name and view your monthly tariff &amp; savings breakdown here.
                       </p>
                     </div>
@@ -803,7 +848,7 @@ export default function DashboardPage() {
                   <button
                     type="button"
                     onClick={() => setBillOpen(true)}
-                    className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-orange-500 px-4 py-2 text-xs font-bold text-white transition hover:bg-orange-400"
+                    className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-orange-400 sm:w-auto sm:py-2"
                   >
                     <ScanLine className="h-3.5 w-3.5" />Scan &amp; Sync Bill
                   </button>
@@ -820,7 +865,7 @@ export default function DashboardPage() {
                 houses={realtime.houses}
                 metrics={realtime.societyMetrics}
               />
-              <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <section className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
                 {[
                   { label: "Prosumers", count: nodes.filter(node => node.kind === "prosumer").length, icon: Zap, color: "text-orange-500" },
                   { label: "Consumers", count: nodes.filter(node => node.kind === "consumer").length, icon: House, color: "text-cyan-500" },
@@ -837,17 +882,19 @@ export default function DashboardPage() {
                   </article>
                 ))}
               </section>
-              <HouseMicrogridStage
-                grid={realtime.grid}
-                houses={realtime.houses}
-                trade={realtime.activeTrade}
-                selectedNodeId={selectedNodeId}
-                zoomLevel={zoomLevel}
-                firebaseConnected={realtime.firebaseConnected}
-                onSelectNode={selectNeighborhoodNode}
-                onZoomLevelChange={setZoomLevel}
-                houseNameOverrides={houseNameOverrides}
-              />
+              <div ref={managerStageRef} className="scroll-mt-20">
+                <HouseMicrogridStage
+                  grid={realtime.grid}
+                  houses={realtime.houses}
+                  trade={realtime.activeTrade}
+                  selectedNodeId={selectedNodeId}
+                  zoomLevel={zoomLevel}
+                  firebaseConnected={realtime.firebaseConnected}
+                  onSelectNode={selectNeighborhoodNode}
+                  onZoomLevelChange={setZoomLevel}
+                  houseNameOverrides={houseNameOverrides}
+                />
+              </div>
               <SocietyNodeTable
                 grid={realtime.grid}
                 houses={realtime.houses}
@@ -861,10 +908,11 @@ export default function DashboardPage() {
           {/* Keep Try it Yourself mounted across tabs for Residential Users so the day demo runs asynchronously without resetting */}
           {isResident && (
             <div className={view === "simulator" ? "block" : "hidden"} aria-hidden={view !== "simulator"}>
-              <DaySimulationPanel
+              <TryItYourselfPage
                 notify={notify}
                 digitalTwinProfile={activeDigitalTwinProfile}
                 onDigitalTwinProfileChange={setDigitalTwinProfile}
+                pauseRequested={guidedTourActive || billOpen || voiceBusy}
                 houseName={residentDisplayName}
                 guardrails={{
                   minBatteryGuardrail:
@@ -894,8 +942,46 @@ export default function DashboardPage() {
                     title="Complete Society Transaction History"
                     subtitle="All P2P trades, agent decisions, and feeder events across the society network"
                     showAgentFilters
+                    spotlight={guidedTourStep === "AI_DISPATCH" || guidedTourStep === "GRID_GUARDIAN"}
                   />
-                  <section className="solis-card p-5"><div className="flex items-center gap-2"><Gauge className="h-4 w-4 text-orange-500" /><h2 className="text-sm font-bold">Grid-Guardian Diagnostics</h2></div><p className="mt-1 text-[10px] solis-muted">Kirchhoff balance and transformer thermal protection</p><div className="mt-5 rounded-xl border p-4" style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}><div className="flex items-baseline justify-between"><span className="text-xs solis-muted">Transformer Load</span><strong className={`font-mono text-2xl ${realtime.grid.transformer_load_pct >= 80 ? "text-red-500" : realtime.grid.transformer_load_pct >= 70 ? "text-amber-500" : "text-emerald-500"}`}>{realtime.grid.transformer_load_pct.toFixed(1)}%</strong></div><div className="mt-3 h-2 overflow-hidden rounded-full" style={{ background: "var(--solis-border)" }}><div className={`h-full rounded-full ${realtime.grid.transformer_load_pct >= 80 ? "bg-red-500" : realtime.grid.transformer_load_pct >= 70 ? "bg-amber-500" : "bg-emerald-500"}`} style={{ width: `${Math.min(100, realtime.grid.transformer_load_pct)}%` }} /></div><p className="mt-2 text-[9px] solis-muted">Thermal threshold: {realtime.grid.transformer_cap_pct.toFixed(1)}%</p></div><div className={`mt-3 rounded-xl border p-4 ${realtime.grid.kunda_alert.detected ? "border-red-500/30 bg-red-500/5" : ""}`} style={!realtime.grid.kunda_alert.detected ? { borderColor: "var(--solis-border)" } : undefined}><p className={`text-xs font-bold ${realtime.grid.kunda_alert.detected ? "text-red-500" : "text-emerald-500"}`}>{realtime.grid.kunda_alert.detected ? "KUNDA THEFT DETECTED" : "Kirchhoff audit clear"}</p><p className="mt-1 text-[10px] solis-muted">{realtime.grid.kunda_alert.detected ? `${realtime.grid.kunda_alert.leak_kw.toFixed(2)} kW leak • ${realtime.grid.kunda_alert.isolated_node || "Node isolated"} • ${realtime.grid.kunda_alert.explanation}` : "No live leakage alert reported by the Grid-Guardian."}</p></div><div className="mt-3"><StakeholderCards houses={realtime.houses} trade={realtime.activeTrade} houseNameOverrides={houseNameOverrides} /></div></section>
+                  <section
+                    data-tour-target="guardian-diagnostics"
+                    className={`solis-card p-5 ${guidedTourStep === "GRID_GUARDIAN" ? "relative z-50 ring-2 ring-cyan-400 ring-offset-2 ring-offset-slate-950" : ""}`}
+                  >
+                    <div className="flex items-center gap-2"><Gauge className="h-4 w-4 text-orange-500" /><h2 className="text-sm font-bold">Grid-Guardian Diagnostics</h2></div>
+                    <p className="mt-1 text-[10px] solis-muted">Kirchhoff balance and transformer thermal protection</p>
+                    <div className="mt-5 rounded-xl border p-4" style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}>
+                      <div className="flex items-baseline justify-between">
+                        <span className="text-xs solis-muted">Transformer Load</span>
+                        <strong className={`font-mono text-2xl ${realtime.grid.transformer_load_pct >= 80 ? "text-red-500" : realtime.grid.transformer_load_pct >= 70 ? "text-amber-500" : "text-emerald-500"}`}>{realtime.grid.transformer_load_pct.toFixed(1)}%</strong>
+                      </div>
+                      <div className="mt-3 h-2 overflow-hidden rounded-full" style={{ background: "var(--solis-border)" }}>
+                        <div className={`h-full rounded-full ${realtime.grid.transformer_load_pct >= 80 ? "bg-red-500" : realtime.grid.transformer_load_pct >= 70 ? "bg-amber-500" : "bg-emerald-500"}`} style={{ width: `${Math.min(100, realtime.grid.transformer_load_pct)}%` }} />
+                      </div>
+                      <p className="mt-2 text-[9px] solis-muted">Thermal threshold: {realtime.grid.transformer_cap_pct.toFixed(1)}%</p>
+                    </div>
+                    <div className={`mt-3 rounded-xl border p-4 ${realtime.grid.kunda_alert.detected ? "border-red-500/30 bg-red-500/5" : ""}`} style={!realtime.grid.kunda_alert.detected ? { borderColor: "var(--solis-border)" } : undefined}>
+                      <p className={`text-xs font-bold ${realtime.grid.kunda_alert.detected ? "text-red-500" : "text-emerald-500"}`}>{realtime.grid.kunda_alert.detected ? "KUNDA THEFT DETECTED" : "Kirchhoff audit clear"}</p>
+                      <p className="mt-1 text-[10px] solis-muted">{realtime.grid.kunda_alert.detected ? `${realtime.grid.kunda_alert.leak_kw.toFixed(2)} kW leak • ${realtime.grid.kunda_alert.isolated_node || "Node isolated"} • ${realtime.grid.kunda_alert.explanation}` : "No live leakage alert reported by the Grid-Guardian."}</p>
+                    </div>
+                    <div className="mt-3 rounded-xl border p-4" style={{ borderColor: "var(--solis-border)" }}>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[10px] font-bold uppercase tracking-wider">Dispatch tickets</p>
+                        <span className="text-[9px] solis-muted">{realtime.dispatchTickets.length}/10 retained</span>
+                      </div>
+                      {realtime.dispatchTickets.length ? (
+                        <ul className="mt-2 space-y-2">
+                          {realtime.dispatchTickets.map(ticket => (
+                            <li key={ticket.incident_id} className="flex flex-wrap items-start justify-between gap-2 text-[9px]">
+                              <span><b>{ticket.incident_type}</b> · {ticket.details}</span>
+                              <span className={ticket.status === "ACTIVE" ? "font-bold text-rose-500" : "text-emerald-500"}>{ticket.status}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : <p className="mt-2 text-[9px] solis-muted">No grid incidents have been ticketed.</p>}
+                    </div>
+                    <div className="mt-3"><StakeholderCards houses={realtime.houses} trade={realtime.activeTrade} houseNameOverrides={houseNameOverrides} /></div>
+                  </section>
                 </div>
               </>
             ) : (
@@ -906,6 +992,7 @@ export default function DashboardPage() {
                   subtitle="Showing only trades, donations, bill audits, and assistant actions carried out by your household"
                   showAgentFilters={false}
                   emptyMessage="No personal transactions yet. Your P2P energy sales, purchases, donations, and guardrail updates will appear here."
+                  spotlight={guidedTourStep === "AI_DISPATCH" || guidedTourStep === "GRID_GUARDIAN"}
                 />
               </div>
             )
@@ -939,11 +1026,27 @@ export default function DashboardPage() {
           )}
 
           {isResident && view === "assistant" && (
-            <VoiceCommandBar notify={notify} houseName={residentDisplayName} />
+            <VoiceCommandBar
+              notify={notify}
+              houseName={residentDisplayName}
+              onBusyChange={setVoiceBusy}
+            />
           )}
         </main>
       </div>
       {view !== "bill-audit" && <BillScannerModal open={billOpen} onClose={() => setBillOpen(false)} notify={notify} onAuditComplete={handleBillAuditComplete} onSynced={handleBillSynced} />}
+      <GuidedTourOverlay
+        startToken={tourStartToken}
+        currentView={view}
+        activeTrade={realtime.activeTrade}
+        logs={realtime.logs}
+        dispatchTickets={realtime.dispatchTickets}
+        onNavigate={goToView}
+        onWeatherLocationChange={setWeatherLocation}
+        onTourStateChange={handleTourStateChange}
+        onRestoreComplete={handleTourRestore}
+        notify={notify}
+      />
       <ToastBanner toast={toast} onClose={() => setToast(null)} />
     </div>
   );

@@ -28,13 +28,14 @@ export default function DemoRoleSelectPage() {
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_25%_20%,rgba(16,185,129,0.12),transparent_45%),radial-gradient(ellipse_at_80%_75%,rgba(249,115,22,0.12),transparent_45%)]" />
 
       <div className="relative z-10 w-full max-w-4xl">
-        <div className="mb-8 flex items-center justify-between">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 sm:mb-8">
           <Link
             href="/"
-            className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3.5 py-2 text-xs font-semibold text-slate-300 transition hover:border-white/25 hover:text-white"
+            className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-white/25 hover:text-white sm:px-3.5"
           >
             <ArrowLeft className="h-4 w-4" />
-            <span>Back to Home</span>
+            <span>Back</span>
+            <span className="hidden sm:inline">to Home</span>
           </Link>
 
           <Link href="/" className="cursor-pointer transition hover:opacity-90" aria-label="Echo-GRID Home">
@@ -47,7 +48,7 @@ export default function DemoRoleSelectPage() {
             <ShieldCheck className="h-3.5 w-3.5" />
             Live Interactive Demo
           </p>
-          <h1 className="mt-4 text-3xl font-black tracking-tight text-white sm:text-4xl">
+          <h1 className="mt-3 text-2xl font-black tracking-tight text-white sm:mt-4 sm:text-4xl">
             Who are you entering as?
           </h1>
           <p className="mx-auto mt-2 max-w-xl text-xs leading-6 text-slate-400 sm:text-sm">

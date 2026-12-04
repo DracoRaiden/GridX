@@ -14,8 +14,11 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import uuid
+from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from firebase_manager import MAX_DISPATCH_TICKETS_RETAINED
 from llm_client import GroqLLMClient, llm_client as default_llm_client
 import physics
 from solar_weather import get_current_weather, ground_solar_profile
@@ -37,6 +40,35 @@ logger = logging.getLogger(__name__)
 DIESEL_BACKUP_PKR: float = physics.DIESEL_BACKUP_PKR
 MIN_ASK_PKR: float = 35.0
 MAX_ASK_PKR: float = 48.0
+DISPATCH_TICKET_RETENTION: int = MAX_DISPATCH_TICKETS_RETAINED
+
+
+def _make_agent_receipt(
+    agent: str,
+    inputs: Dict[str, Any],
+    outputs: Dict[str, Any],
+    rationale: str,
+    tool_calls: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    calls = list(tool_calls or [])
+    if not calls:
+        calls = [
+            {
+                "tool_name": "deterministic_policy_evaluation",
+                "inputs": inputs,
+                "outputs": outputs,
+                "status": "success",
+            }
+        ]
+    return {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "agent": agent,
+        "inputs": inputs,
+        "outputs": outputs,
+        "rationale": rationale,
+        "status": "success",
+        "tool_calls": calls,
+    }
 
 # ---------------------------------------------------------------------------
 # Strictly Static System Prompts (index 0 for Groq prompt caching)
@@ -200,6 +232,7 @@ def _compute_prosumer_telemetry(
     min_guardrail_pct = _clamp(float(house_a.get("min_battery_guardrail", 30.0)), 0.0, 100.0)
     batt_kwh = (batt_pct / 100.0) * physics.HOUSE_A_BATTERY_KWH
     min_guardrail_kwh = (min_guardrail_pct / 100.0) * physics.HOUSE_A_BATTERY_KWH
+    discharge_remaining_kwh = physics.HOUSE_A_MAX_DISCHARGE_KW * physics.STEP_HOURS
 
     surplus_kwh = 0.0
     if net_a_kwh >= 0.0:
@@ -211,12 +244,17 @@ def _compute_prosumer_telemetry(
     else:
         deficit_kwh = -net_a_kwh
         avail_batt = max(0.0, batt_kwh - min_guardrail_kwh)
-        batt_kwh -= min(avail_batt, deficit_kwh)
+        used_batt = min(avail_batt, deficit_kwh, discharge_remaining_kwh)
+        batt_kwh -= used_batt
+        discharge_remaining_kwh -= used_batt
 
     charity_active = (sim_time == "15:00") or (active_scenario.upper() == "MASJID_MODE")
     masjid_donation_kwh = 0.0
     if charity_active:
-        avail_charity = surplus_kwh + max(0.0, batt_kwh - min_guardrail_kwh)
+        avail_charity = surplus_kwh + min(
+            max(0.0, batt_kwh - min_guardrail_kwh),
+            discharge_remaining_kwh,
+        )
         if avail_charity > 0.0:
             configured = float(house_a.get("masjid_donation_kwh") or 0.0)
             target = max(1.0, configured) if configured > 0.0 else 1.0
@@ -225,10 +263,17 @@ def _compute_prosumer_telemetry(
             surplus_kwh -= from_surplus
             rem = masjid_donation_kwh - from_surplus
             if rem > 0.0:
-                batt_kwh -= min(max(0.0, batt_kwh - min_guardrail_kwh), rem)
+                charity_draw = min(
+                    max(0.0, batt_kwh - min_guardrail_kwh),
+                    rem,
+                    discharge_remaining_kwh,
+                )
+                batt_kwh -= charity_draw
+                discharge_remaining_kwh -= charity_draw
 
     batt_above_guardrail_kwh = max(0.0, batt_kwh - min_guardrail_kwh)
-    sellable_kwh = round(max(0.0, surplus_kwh + batt_above_guardrail_kwh), 4)
+    dispatchable_battery_kwh = min(batt_above_guardrail_kwh, discharge_remaining_kwh)
+    sellable_kwh = round(max(0.0, surplus_kwh + dispatchable_battery_kwh), 4)
 
     return {
         "sim_time": sim_time,
@@ -239,6 +284,7 @@ def _compute_prosumer_telemetry(
         "battery_pct": round(batt_pct, 2),
         "min_battery_guardrail_pct": round(min_guardrail_pct, 2),
         "battery_above_guardrail_kwh": round(batt_above_guardrail_kwh, 4),
+        "dispatchable_battery_kwh": round(dispatchable_battery_kwh, 4),
         "battery_kwh": round(batt_kwh, 4),
         "charity_active": charity_active,
         "masjid_donation_kwh": masjid_donation_kwh,
@@ -457,6 +503,11 @@ class ProsumerAgent:
                 "telemetry": telemetry,
                 "benchmarks": benchmarks,
                 "weather": weather_reading,
+                "tool_call_receipts": (
+                    raw_decision.get("_tool_call_receipts", [])
+                    if raw_decision is not None
+                    else []
+                ),
             }
 
         # Validate and clamp LLM decision strictly
@@ -503,6 +554,7 @@ class ProsumerAgent:
             "telemetry": telemetry,
             "benchmarks": benchmarks,
             "weather": weather_reading,
+            "tool_call_receipts": raw_decision.get("_tool_call_receipts", []),
         }
 
 
@@ -631,7 +683,14 @@ class ConsumerAgent:
                     ),
                     "source": "deterministic",
                 }
-            return decision, eval_snapshot
+            return decision, {
+                **eval_snapshot,
+                "tool_call_receipts": (
+                    raw_decision.get("_tool_call_receipts", [])
+                    if raw_decision is not None
+                    else []
+                ),
+            }
 
         valid_actions = {"ACCEPT_P2P", "COUNTER_P2P", "BUY_GRID"}
         action = str(raw_decision.get("action", "ACCEPT_P2P")).strip().upper()
@@ -669,7 +728,10 @@ class ConsumerAgent:
             "reasoning": reasoning,
             "source": "groq",
         }
-        return decision, eval_snapshot
+        return decision, {
+            **eval_snapshot,
+            "tool_call_receipts": raw_decision.get("_tool_call_receipts", []),
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -703,15 +765,38 @@ class GridGuardianAgent:
         ) -> Dict[str, Any]:
             t_load = float(kirchhoff["transformer_load_pct"])
             cap = float(physics.TRANSFORMER_CAP_PCT)
-            overload = bool(kirchhoff["overload"])
+            baseline_kw = abs(float(kirchhoff["actual_transformer_kw"]))
+            max_safe_kw = max(
+                0.0,
+                (physics.TRANSFORMER_SAFE_CAP_PCT / 100.0)
+                * physics.TRANSFORMER_RATED_KW
+                - baseline_kw,
+            )
+            safe_trade_kwh = min(
+                max(0.0, float(proposed_trade_kwh)),
+                max_safe_kw * physics.STEP_HOURS,
+            )
+            projected_load_pct = (
+                (baseline_kw + max(0.0, float(proposed_trade_kwh)) / physics.STEP_HOURS)
+                / physics.TRANSFORMER_RATED_KW
+                * 100.0
+            )
+            overload = bool(kirchhoff["overload"]) or projected_load_pct >= cap
             return {
                 "transformer_load_pct": t_load,
+                "projected_transformer_load_pct": round(projected_load_pct, 1),
                 "transformer_cap_pct": cap,
-                "headroom_pct": round(cap - t_load, 1),
+                "safe_cap_pct": physics.TRANSFORMER_SAFE_CAP_PCT,
+                "headroom_pct": round(
+                    max(0.0, physics.TRANSFORMER_SAFE_CAP_PCT - t_load), 1
+                ),
+                "max_safe_kw": round(max_safe_kw, 3),
+                "safe_trade_kwh": round(safe_trade_kwh, 4),
                 "overload": overload,
                 "proposed_trade_kwh": round(float(proposed_trade_kwh), 4),
                 "proposed_trade_kw": round(float(proposed_trade_kwh) / physics.STEP_HOURS, 3),
-                "safe_to_clear": (not overload) and (not bool(kirchhoff["detected"])),
+                "safe_to_clear": (safe_trade_kwh > 0.0 or proposed_trade_kwh <= 0.0)
+                and (not bool(kirchhoff["detected"])),
             }
 
         thermal = check_transformer_thermal_cap(proposed_trade_kwh)
@@ -766,16 +851,27 @@ class GridGuardianAgent:
             )
             if llm_reasoning and "kirchhoff" not in llm_reasoning.lower():
                 reasoning = f"{reasoning} {llm_reasoning}"
-        elif kirchhoff["overload"]:
+        elif thermal["overload"]:
             isolate_node = None
             action = "THROTTLE_OVERLOAD"
-            approved = False
+            approved = float(thermal["safe_trade_kwh"]) > 0.0
             reasoning = (
-                f"Transformer load {kirchhoff['transformer_load_pct']:.1f}% exceeds "
-                f"{physics.TRANSFORMER_CAP_PCT:.0f}% thermal cap — throttling P2P trades."
+                f"Projected transformer load {thermal['projected_transformer_load_pct']:.1f}% "
+                f"exceeds {physics.TRANSFORMER_CAP_PCT:.0f}% — limiting trade to "
+                f"{thermal['safe_trade_kwh']:.2f} kWh to remain within "
+                f"{physics.TRANSFORMER_SAFE_CAP_PCT:.0f}%."
             )
             if llm_reasoning and "transformer" not in llm_reasoning.lower():
                 reasoning = f"{reasoning} {llm_reasoning}"
+        elif proposed_trade_kwh > float(thermal["safe_trade_kwh"]):
+            isolate_node = None
+            action = "THROTTLE_OVERLOAD"
+            approved = float(thermal["safe_trade_kwh"]) > 0.0
+            reasoning = (
+                f"Trade throttled from {proposed_trade_kwh:.2f} to "
+                f"{thermal['safe_trade_kwh']:.2f} kWh to keep projected transformer load "
+                f"at or below {physics.TRANSFORMER_SAFE_CAP_PCT:.0f}%."
+            )
         else:
             isolate_node = None
             if proposed_trade_kwh > 0.0:
@@ -805,7 +901,15 @@ class GridGuardianAgent:
             "reasoning": reasoning,
             "source": source,
         }
-        return decision, {"kirchhoff": kirchhoff, "thermal": thermal}
+        return decision, {
+            "kirchhoff": kirchhoff,
+            "thermal": thermal,
+            "tool_call_receipts": (
+                raw_decision.get("_tool_call_receipts", [])
+                if raw_decision is not None
+                else []
+            ),
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -832,7 +936,7 @@ class MicrogridOrchestrator:
         state: Dict[str, Any],
         step_delta: int = 1,
         scenario_cleared: bool = False,
-        weather_location: str = "Swabi",
+        weather_location: Optional[str] = None,
     ) -> Tuple[Dict[str, Any], List[Dict[str, str]]]:
         """Run one simulation tick (or step_delta=0 for immediate scenario reaction).
 
@@ -843,16 +947,35 @@ class MicrogridOrchestrator:
         new_step_index = (int(grid.get("step_index", 0)) + int(step_delta)) % 48
         active_scenario = str(grid.get("active_scenario", "NONE") or "NONE").strip().upper()
 
-        base_profile = physics.apply_digital_twin_profile(state, get_step_profile(new_step_index))
-        profile, injected_leak_kw = physics.apply_scenario_modifiers(base_profile, active_scenario)
-        profile = self.prosumer.ground_profile(profile, weather_location)
-        weather_snapshot = weather_service.to_weather_snapshot(
-            weather_service.get_step_weather(
-                weather_service.normalize_city(weather_location),
-                new_step_index,
-                use_live_weather=weather_service.is_live_weather_enabled(),
+        current_weather = grid.get("weather") if isinstance(grid.get("weather"), dict) else {}
+        city = weather_service.normalize_city(
+            weather_location or current_weather.get("city") or weather_service.get_default_city(),
+            strict=False,
+        )
+        use_live_weather = bool(
+            grid.get(
+                "use_live_weather",
+                str(current_weather.get("source")) != "clear-sky-demo",
             )
         )
+        weather_state = copy.deepcopy(state)
+        weather_state["grid"]["weather"] = {
+            **current_weather,
+            "city": city,
+            "source": "open-meteo-live" if use_live_weather else "clear-sky-demo",
+        }
+        profile, injected_leak_kw, weather_snapshot = physics.build_step_profile_with_weather(
+            weather_state, new_step_index, active_scenario
+        )
+        profile = physics.apply_digital_twin_profile(state, profile)
+        if use_live_weather:
+            location_name = {
+                "swabi": "Swabi",
+                "peshawar": "Peshawar",
+                "lahore": "Lahore",
+                "islamabad": "Islamabad",
+            }[city]
+            profile = self.prosumer.ground_profile(profile, location_name)
         profile["weather_snapshot"] = weather_snapshot
 
         sim_time = str(profile["sim_time"])
@@ -880,6 +1003,9 @@ class MicrogridOrchestrator:
                 profile_override=profile,
                 injected_leak_kw=injected_leak_kw,
             )
+            next_state, incident_events = self._update_guardian_incidents(
+                state, next_state, kirchhoff, sim_time=str(profile["sim_time"])
+            )
             action = "SCENARIO_CLEAR" if scenario_cleared else "MONITOR"
             msg = (
                 f"Scenario cleared; feeder nominal at {sim_time} "
@@ -898,7 +1024,14 @@ class MicrogridOrchestrator:
                     "agent": "GRID_GUARDIAN",
                     "action": action,
                     "message": msg,
-                }
+                    "receipt": _make_agent_receipt(
+                        "GRID_GUARDIAN",
+                        {"scenario": active_scenario, "kirchhoff": kirchhoff},
+                        {"action": action, "status": next_state["grid"]["status"]},
+                        msg,
+                    ),
+                },
+                *incident_events,
             ]
 
         log_events: List[Dict[str, str]] = []
@@ -943,6 +1076,24 @@ class MicrogridOrchestrator:
                     f"batt={p_tel['battery_pct']:.1f}%/{p_tel['min_battery_guardrail_pct']:.0f}%, "
                     f"ask=Rs{prosumer_dec['ask_price_pkr']:.1f}] {weather_message}"
                 ),
+                "receipt": _make_agent_receipt(
+                    "PROSUMER",
+                    {
+                        "sim_time": sim_time,
+                        "solar_kw": p_tel["solar_kw"],
+                        "load_kw": p_tel["load_kw"],
+                        "battery_pct": p_tel["battery_pct"],
+                        "guardrail_pct": p_tel["min_battery_guardrail_pct"],
+                        "peak_arbitrage_plan": p_tel["peak_arbitrage_plan"],
+                    },
+                    {
+                        "action": prosumer_dec["action"],
+                        "offer_kwh": prosumer_dec["offer_kwh"],
+                        "ask_price_pkr": prosumer_dec["ask_price_pkr"],
+                    },
+                    prosumer_dec["reasoning"],
+                    prosumer_meta.get("tool_call_receipts"),
+                ),
             }
         )
 
@@ -968,6 +1119,22 @@ class MicrogridOrchestrator:
                         f"[accepted={proposed_trade_kwh:.2f}kWh, price=Rs{clearing_price:.1f}, "
                         f"grid=Rs{consumer_meta['wapda_tariff_pkr']:.1f}, cap=Rs{consumer_meta['max_buy_price_pkr']:.1f}]"
                     ),
+                    "receipt": _make_agent_receipt(
+                        "CONSUMER",
+                        {
+                            "offer_kwh": offer_kwh,
+                            "ask_price_pkr": ask_price_pkr,
+                            "demand_kwh": consumer_meta["demand_kwh"],
+                            "max_buy_price_pkr": consumer_meta["max_buy_price_pkr"],
+                        },
+                        {
+                            "action": consumer_dec["action"],
+                            "accepted_kwh": proposed_trade_kwh,
+                            "clearing_price_pkr": clearing_price,
+                        },
+                        consumer_dec["reasoning"],
+                        consumer_meta.get("tool_call_receipts"),
+                    ),
                 }
             )
 
@@ -990,11 +1157,10 @@ class MicrogridOrchestrator:
             )
             g_k = guardian_meta["kirchhoff"]
             # Final code-enforced safety invariant
-            guardian_approved = (
-                bool(guardian_dec["approved"])
-                and (not bool(g_k["detected"]))
-                and (not bool(g_k["overload"]))
-            )
+            safe_trade_kwh = float(guardian_meta["thermal"]["safe_trade_kwh"])
+            if not g_k["detected"]:
+                proposed_trade_kwh = min(proposed_trade_kwh, safe_trade_kwh)
+            guardian_approved = bool(guardian_dec["approved"]) and not bool(g_k["detected"])
             guardian_action = (
                 "SCENARIO_CLEAR"
                 if (scenario_cleared and guardian_dec["action"] == "MONITOR")
@@ -1008,6 +1174,22 @@ class MicrogridOrchestrator:
                     "message": (
                         f"{guardian_dec['reasoning']} "
                         f"[leak={g_k['leak_kw']:.2f}kW, xfmr={g_k['transformer_load_pct']:.1f}%/{physics.TRANSFORMER_CAP_PCT:.0f}%]"
+                    ),
+                    "receipt": _make_agent_receipt(
+                        "GRID_GUARDIAN",
+                        {
+                            "scenario": active_scenario,
+                            "proposed_trade_kwh": guardian_meta["thermal"]["proposed_trade_kwh"],
+                            "kirchhoff": g_k,
+                            "thermal": guardian_meta["thermal"],
+                        },
+                        {
+                            "action": guardian_dec["action"],
+                            "approved": guardian_approved,
+                            "safe_trade_kwh": safe_trade_kwh,
+                        },
+                        guardian_dec["reasoning"],
+                        guardian_meta.get("tool_call_receipts"),
                     ),
                 }
             )
@@ -1032,13 +1214,118 @@ class MicrogridOrchestrator:
         if kirchhoff["detected"] and guardian_dec and guardian_dec.get("isolate_node"):
             next_state["grid"]["kunda_alert"]["isolated_node"] = str(guardian_dec["isolate_node"])
 
-        return next_state, log_events
+        next_state, incident_events = self._update_guardian_incidents(
+            state, next_state, kirchhoff, sim_time=sim_time
+        )
+        return next_state, [*log_events, *incident_events]
+
+    def _update_guardian_incidents(
+        self,
+        previous_state: Dict[str, Any],
+        next_state: Dict[str, Any],
+        kirchhoff: Dict[str, Any],
+        sim_time: str,
+    ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+        tickets = next_state.get("dispatch_tickets")
+        if not isinstance(tickets, list):
+            tickets = []
+        else:
+            tickets = copy.deepcopy(tickets)
+
+        if bool(kirchhoff.get("detected")):
+            incident_type = "KUNDA_THEFT"
+        elif float(next_state["grid"].get("transformer_load_pct", 0.0)) >= physics.TRANSFORMER_CAP_PCT:
+            incident_type = "TRANSFORMER_OVERLOAD"
+        else:
+            incident_type = None
+
+        events: List[Dict[str, Any]] = []
+        previous_grid = previous_state.get("grid", {})
+        previous_alert = previous_grid.get("kunda_alert", {})
+        if bool(previous_alert.get("detected")):
+            previous_incident_type = "KUNDA_THEFT"
+        elif float(previous_grid.get("transformer_load_pct", 0.0)) >= physics.TRANSFORMER_CAP_PCT:
+            previous_incident_type = "TRANSFORMER_OVERLOAD"
+        else:
+            previous_incident_type = None
+
+        for ticket in tickets:
+            if ticket.get("status") == "ACTIVE" and (
+                incident_type is None or ticket.get("incident_type") != incident_type
+            ):
+                ticket["status"] = "CLEARED"
+                events.append(
+                    {
+                        "time": sim_time,
+                        "agent": "GRID_GUARDIAN",
+                        "action": "DISPATCH_TICKET_CLEARED",
+                        "message": (
+                            f"Guardian incident {ticket.get('incident_id', 'unknown')} cleared; "
+                            "dispatch ticket closed."
+                        ),
+                        "receipt": _make_agent_receipt(
+                            "GRID_GUARDIAN",
+                            {"incident_id": ticket.get("incident_id")},
+                            {"status": "CLEARED"},
+                            "Feeder readings returned below the incident threshold.",
+                        ),
+                    }
+                )
+
+        if incident_type is not None:
+            active_ticket = next(
+                (
+                    ticket
+                    for ticket in tickets
+                    if ticket.get("status") == "ACTIVE"
+                    and ticket.get("incident_type") == incident_type
+                ),
+                None,
+            )
+            if active_ticket is None and incident_type != previous_incident_type:
+                details = (
+                    f"Kirchhoff variance {float(kirchhoff.get('leak_kw', 0.0)):.2f} kW; "
+                    f"transformer {float(next_state['grid'].get('transformer_load_pct', 0.0)):.1f}%."
+                    if incident_type == "KUNDA_THEFT"
+                    else (
+                        f"Transformer load {float(next_state['grid'].get('transformer_load_pct', 0.0)):.1f}% "
+                        f"meets/exceeds the {physics.TRANSFORMER_CAP_PCT:.0f}% limit."
+                    )
+                )
+                active_ticket = {
+                    "incident_id": uuid.uuid4().hex,
+                    "incident_type": incident_type,
+                    "status": "ACTIVE",
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "details": details,
+                }
+                tickets.append(active_ticket)
+                events.append(
+                    {
+                        "time": sim_time,
+                        "agent": "GRID_GUARDIAN",
+                        "action": "AUTO_DISPATCH_TICKET",
+                        "message": (
+                            f"Auto-dispatch ticket opened for {incident_type.replace('_', ' ').lower()}: "
+                            f"{details}"
+                        ),
+                        "receipt": _make_agent_receipt(
+                            "GRID_GUARDIAN",
+                            {"incident_type": incident_type, "readings": kirchhoff},
+                            {"ticket": active_ticket},
+                            "A new safety incident crossed its configured threshold.",
+                        ),
+                    }
+                )
+
+        next_state["dispatch_tickets"] = tickets[-DISPATCH_TICKET_RETENTION:]
+        return next_state, events
 
     def run_scenario(
         self,
         state: Dict[str, Any],
         scenario_type: str,
-        weather_location: str = "Swabi",
+        weather_location: Optional[str] = None,
     ) -> Tuple[Dict[str, Any], List[Dict[str, str]]]:
         """Inject or clear a live chaos scenario and trigger immediate agent reaction (step_delta=0)."""
         normalized = str(scenario_type).strip().upper()
@@ -1063,7 +1350,7 @@ class MicrogridOrchestrator:
         )
 
     # Convenience wrappers preserving Milestone 1 helper API if invoked directly
-    def reset(self) -> SimResetResponse:
+    def reset(self, hard_reset: bool = False) -> SimResetResponse:
         if self.fb is None:
             raise RuntimeError("FirebaseManager not bound to orchestrator.")
         current_state = self.fb.get_state()
@@ -1073,14 +1360,31 @@ class MicrogridOrchestrator:
             if isinstance(current_weather, dict) and current_weather.get("city")
             else weather_service.get_default_city()
         )
-        selected_live = (
-            str(current_weather.get("source")) != "clear-sky-demo"
-            if isinstance(current_weather, dict)
-            else True
+        selected_live = bool(
+            (current_state.get("grid") or {}).get(
+                "use_live_weather",
+                str(current_weather.get("source")) != "clear-sky-demo"
+                if isinstance(current_weather, dict)
+                else True,
+            )
         )
         initial_dict = build_initial_firebase_state(
             city=selected_city, use_live_weather=selected_live
         ).model_dump(by_alias=True)
+        if not hard_reset:
+            old_houses = current_state.get("houses", {})
+            for house_key, keys in {
+                "house_a": (
+                    "min_battery_guardrail",
+                    "masjid_donation_kwh",
+                    "digital_twin_profile",
+                ),
+                "house_b": ("max_buy_price_pkr", "digital_twin_profile"),
+            }.items():
+                old_house = old_houses.get(house_key, {}) if isinstance(old_houses, dict) else {}
+                for key in keys:
+                    if key in old_house:
+                        initial_dict["houses"][house_key][key] = old_house[key]
         initial_dict["grid"]["active_scenario"] = "NONE"
         initial_dict["grid"]["kunda_alert"] = {
             "detected": False,
@@ -1096,7 +1400,7 @@ class MicrogridOrchestrator:
             state=validated_state,
         )
 
-    def tick(self, step_delta: int = 1, weather_location: str = "Swabi") -> SimTickResponse:
+    def tick(self, step_delta: int = 1, weather_location: Optional[str] = None) -> SimTickResponse:
         if self.fb is None:
             raise RuntimeError("FirebaseManager not bound to orchestrator.")
         current_state = self.fb.get_state()

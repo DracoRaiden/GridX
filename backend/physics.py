@@ -18,8 +18,11 @@ import weather_service
 STEP_HOURS: float = 0.5
 HOUSE_A_BATTERY_KWH: float = 15.0
 HOUSE_B_BATTERY_KWH: float = 10.0
+HOUSE_A_MAX_DISCHARGE_KW: float = 5.0
 TRANSFORMER_RATED_KW: float = 10.0
 TRANSFORMER_CAP_PCT: float = 80.0
+TRANSFORMER_SAFE_CAP_PCT: float = 79.0
+PREDICTIVE_OUTAGE_RESERVE_PCT: float = 15.0
 CO2_KG_PER_KWH: float = 0.52
 
 P2P_CLEARING_PKR: float = 40.0
@@ -186,7 +189,15 @@ def plan_evening_peak_arbitrage(
         donation_ahead_kwh = 0.0
     target_reserve_kwh = min(
         HOUSE_A_BATTERY_KWH,
-        guardrail_kwh + peak_reserve_kwh + donation_ahead_kwh,
+        max(
+            guardrail_kwh + peak_reserve_kwh + donation_ahead_kwh,
+            guardrail_kwh
+            + (
+                HOUSE_A_BATTERY_KWH * PREDICTIVE_OUTAGE_RESERVE_PCT / 100.0
+                if current_time < LOAD_SHEDDING_START and outage_demand_kwh > 0.0
+                else 0.0
+            ),
+        ),
     )
     current_battery_kwh = (
         max(0.0, min(100.0, float(house_a.get("battery_pct", 50.0))))
@@ -304,20 +315,23 @@ def run_kirchhoff_check(
 def _consume_supply(
     surplus_kwh: float,
     batt_kwh: float,
-    min_guardrail_kwh: float,
+    reserve_kwh: float,
     needed_kwh: float,
-) -> Tuple[float, float]:
-    """Deduct needed_kwh from live solar surplus first, then battery above guardrail."""
+    max_battery_draw_kwh: float,
+) -> Tuple[float, float, float]:
+    """Use solar first, then bounded battery energy above the active reserve."""
     from_surplus = min(surplus_kwh, needed_kwh)
     surplus_kwh -= from_surplus
     rem = needed_kwh - from_surplus
 
-    if rem > 0:
-        avail_batt = max(0.0, batt_kwh - min_guardrail_kwh)
-        from_batt = min(avail_batt, rem)
-        batt_kwh -= from_batt
+    available_battery = min(
+        max(0.0, batt_kwh - reserve_kwh),
+        max(0.0, max_battery_draw_kwh),
+    )
+    from_batt = min(available_battery, rem)
+    batt_kwh -= from_batt
 
-    return max(0.0, surplus_kwh), max(0.0, batt_kwh)
+    return max(0.0, surplus_kwh), max(0.0, batt_kwh), from_batt
 
 
 def step_microgrid_deterministic(
@@ -384,6 +398,7 @@ def step_microgrid_deterministic(
             else min_guardrail_kwh,
         ),
     )
+    battery_discharge_remaining_kwh = HOUSE_A_MAX_DISCHARGE_KW * STEP_HOURS
 
     wallet_a = max(0.0, float(house_a.get("wallet_pkr", 1000.0)))
     baseline_a = max(0.0, float(house_a.get("wapda_baseline_pkr", 1000.0)))
@@ -402,8 +417,9 @@ def step_microgrid_deterministic(
     else:
         deficit_a_kwh = -net_a_kwh
         avail_batt = max(0.0, batt_a_kwh - strategic_reserve_kwh)
-        used_batt = min(avail_batt, deficit_a_kwh)
+        used_batt = min(avail_batt, deficit_a_kwh, battery_discharge_remaining_kwh)
         batt_a_kwh -= used_batt
+        battery_discharge_remaining_kwh -= used_batt
         grid_import_a_kwh = deficit_a_kwh - used_batt
         if grid_import_a_kwh > 0.0:
             import_rate = DIESEL_BACKUP_PKR if is_load_shedding_window(sim_time) else wapda_tariff
@@ -415,15 +431,28 @@ def step_microgrid_deterministic(
     donated_kwh = 0.0
     is_masjid_window = (sim_time == "15:00") or (active_scenario.upper() == "MASJID_MODE")
     if is_masjid_window:
-        available_for_charity = surplus_kwh + max(0.0, batt_a_kwh - min_guardrail_kwh)
+        charity_reserve_kwh = (
+            min_guardrail_kwh
+            if is_peak_arbitrage_window(sim_time)
+            else strategic_reserve_kwh
+        )
+        available_for_charity = surplus_kwh + min(
+            max(0.0, batt_a_kwh - charity_reserve_kwh),
+            battery_discharge_remaining_kwh,
+        )
         if available_for_charity > 0.0:
             configured_pledge = float(house_a.get("masjid_donation_kwh") or 0.0)
             target_donation = max(1.0, configured_pledge) if configured_pledge > 0.0 else 1.0
             donated_kwh = round(min(available_for_charity, target_donation), 4)
             if donated_kwh > 0.0:
-                surplus_kwh, batt_a_kwh = _consume_supply(
-                    surplus_kwh, batt_a_kwh, min_guardrail_kwh, donated_kwh
+                surplus_kwh, batt_a_kwh, battery_drawn = _consume_supply(
+                    surplus_kwh,
+                    batt_a_kwh,
+                    charity_reserve_kwh,
+                    donated_kwh,
+                    battery_discharge_remaining_kwh,
                 )
+                battery_discharge_remaining_kwh -= battery_drawn
                 masjid["total_donated_kwh"] = round(
                     float(masjid.get("total_donated_kwh", 0.0)) + donated_kwh, 4
                 )
@@ -433,15 +462,34 @@ def step_microgrid_deterministic(
     eff_price, seller_net, society_fee, platform_fee = compute_clearing_split(clearing_price)
     house_b_demand_kwh = max(0.0, (house_b_load_kw - house_b_solar_kw) * STEP_HOURS)
     max_buy_price = float(house_b.get("max_buy_price_pkr", 45.0))
+    trade_reserve_kwh = (
+        min_guardrail_kwh
+        if is_peak_arbitrage_window(sim_time)
+        else strategic_reserve_kwh
+    )
 
     traded_kwh = 0.0
-    if guardian_approved and eff_price <= max_buy_price and house_b_demand_kwh > 0.0:
-        available_supply_kwh = max(
+    settlement_approved = guardian_approved and not bool(kirchhoff["detected"])
+    if settlement_approved and eff_price <= max_buy_price and house_b_demand_kwh > 0.0:
+        transformer_trade_headroom_kwh = max(
             0.0,
-            surplus_kwh + batt_a_kwh - strategic_reserve_kwh,
+            (
+                (TRANSFORMER_SAFE_CAP_PCT / 100.0) * TRANSFORMER_RATED_KW
+                - abs(float(kirchhoff["actual_transformer_kw"]))
+            )
+            * STEP_HOURS,
+        )
+        available_supply_kwh = max(0.0, surplus_kwh) + min(
+            max(0.0, batt_a_kwh - trade_reserve_kwh),
+            battery_discharge_remaining_kwh,
         )
         max_affordable_kwh = (wallet_b / eff_price) if eff_price > 0.0 else 0.0
-        max_tradeable_kwh = min(available_supply_kwh, house_b_demand_kwh, max_affordable_kwh)
+        max_tradeable_kwh = min(
+            available_supply_kwh,
+            house_b_demand_kwh,
+            max_affordable_kwh,
+            transformer_trade_headroom_kwh,
+        )
 
         if proposed_trade_kwh is not None:
             raw_trade_kwh = min(max(0.0, float(proposed_trade_kwh)), max_tradeable_kwh)
@@ -453,9 +501,14 @@ def step_microgrid_deterministic(
             traded_kwh = round(max(0.0, traded_kwh - 0.0001), 4)
 
         if traded_kwh > 0.0:
-            surplus_kwh, batt_a_kwh = _consume_supply(
-                surplus_kwh, batt_a_kwh, min_guardrail_kwh, traded_kwh
+            surplus_kwh, batt_a_kwh, battery_drawn = _consume_supply(
+                surplus_kwh,
+                batt_a_kwh,
+                trade_reserve_kwh,
+                traded_kwh,
+                battery_discharge_remaining_kwh,
             )
+            battery_discharge_remaining_kwh -= battery_drawn
 
             buyer_cost_pkr = round(traded_kwh * eff_price, 2)
             society_rev_pkr = round(traded_kwh * society_fee, 2)
@@ -519,14 +572,19 @@ def step_microgrid_deterministic(
     house_b["wallet_pkr"] = round(wallet_b, 2)
 
     # --- Grid & Kunda Status ---
-    t_load_pct = kirchhoff["transformer_load_pct"]
+    dispatched_kw = traded_kwh / STEP_HOURS
+    transformer_kw_after_dispatch = abs(float(kirchhoff["actual_transformer_kw"])) + dispatched_kw
+    t_load_pct = round(
+        min(150.0, (transformer_kw_after_dispatch / TRANSFORMER_RATED_KW) * 100.0),
+        1,
+    )
     if kirchhoff["detected"]:
         grid_status = "ISOLATED"
         isolated_node: Optional[str] = "feeder_tap_unknown"
     elif t_load_pct >= 95.0:
         grid_status = "CRITICAL"
         isolated_node = None
-    elif kirchhoff["overload"]:
+    elif t_load_pct >= TRANSFORMER_CAP_PCT:
         grid_status = "THROTTLED"
         isolated_node = None
     elif t_load_pct >= 65.0:
@@ -560,7 +618,7 @@ def step_microgrid_deterministic(
         "seller_net_pkr": seller_net,
         "society_fee_pkr": society_fee,
         "platform_fee_pkr": platform_fee,
-        "approved_by_guardian": bool(guardian_approved),
+        "approved_by_guardian": bool(settlement_approved),
         "timestamp": sim_time,
     }
 

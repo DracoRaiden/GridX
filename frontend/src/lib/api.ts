@@ -6,7 +6,9 @@ import type {
   LocationResponse,
   ScenarioResponse,
   ScenarioType,
+  SimRestoreResponse,
   SimResetResponse,
+  SimSnapshotResponse,
   SimTickResponse,
   VoiceCommandResponse,
   WeatherLocation,
@@ -47,6 +49,13 @@ function formatApiErrorDetail(status: number, path: string, rawText: string): st
   return `API ${status} on ${path}: ${trimmed.slice(0, 240)}`;
 }
 
+export class ApiRequestError extends Error {
+  constructor(message: string, public readonly cooldownRemainingSeconds?: number) {
+    super(message);
+    this.name = "ApiRequestError";
+  }
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
@@ -55,7 +64,19 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!response.ok) {
     const rawDetail = await response.text().catch(() => response.statusText);
-    throw new Error(formatApiErrorDetail(response.status, path, rawDetail));
+    let cooldownRemainingSeconds: number | undefined;
+    try {
+      const body = JSON.parse(rawDetail) as { cooldown_remaining_s?: unknown };
+      if (typeof body.cooldown_remaining_s === "number") {
+        cooldownRemainingSeconds = body.cooldown_remaining_s;
+      }
+    } catch {
+      // Keep plain-text API errors readable.
+    }
+    throw new ApiRequestError(
+      formatApiErrorDetail(response.status, path, rawDetail),
+      cooldownRemainingSeconds
+    );
   }
 
   return (await response.json()) as T;
@@ -71,55 +92,89 @@ export interface LiveStateResponse {
   state: FirebaseRootState;
 }
 
-export function fetchLiveState(): Promise<LiveStateResponse> {
-  return requestJson<LiveStateResponse>("/api/state", { method: "GET" });
+export function fetchLiveState(signal?: AbortSignal): Promise<LiveStateResponse> {
+  return requestJson<LiveStateResponse>("/api/state", { method: "GET", signal });
 }
 
-export function getCurrentWeather(location: WeatherLocation): Promise<WeatherResponse> {
+export function getCurrentWeather(location: WeatherLocation, signal?: AbortSignal): Promise<WeatherResponse> {
   const params = new URLSearchParams({ location });
   return requestJson<WeatherResponse>(`/api/weather?${params.toString()}`, {
     method: "GET",
+    signal,
   });
 }
 
 export function setLocation(
   city: CityId,
   useLiveWeather: boolean,
+  signal?: AbortSignal,
 ): Promise<LocationResponse> {
   return requestJson<LocationResponse>("/api/sim/location", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ city, use_live_weather: useLiveWeather }),
+    signal,
   });
 }
 
-export function resetSim(): Promise<SimResetResponse> {
+export function resetSim(hardReset = false): Promise<SimResetResponse> {
   return requestJson<SimResetResponse>("/api/sim/reset", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({}),
+    body: JSON.stringify({ hard_reset: hardReset }),
   });
 }
 
-export function tickSim(stepDelta = 1, weatherLocation: WeatherLocation = "Swabi"): Promise<SimTickResponse> {
+export function getSimSnapshot(signal?: AbortSignal): Promise<SimSnapshotResponse> {
+  return requestJson<SimSnapshotResponse>("/api/sim/snapshot", {
+    method: "GET",
+    signal,
+  });
+}
+
+export function restoreSim(state: FirebaseRootState, signal?: AbortSignal): Promise<SimRestoreResponse> {
+  return requestJson<SimRestoreResponse>("/api/sim/restore", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ state }),
+    signal,
+  });
+}
+
+export function tickSim(
+  stepDelta = 1,
+  weatherLocation?: WeatherLocation,
+  signal?: AbortSignal
+): Promise<SimTickResponse> {
+  const body: { step_delta: number; weather_location?: WeatherLocation } = { step_delta: stepDelta };
+  if (weatherLocation) body.weather_location = weatherLocation;
   return requestJson<SimTickResponse>("/api/sim/tick", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ step_delta: stepDelta, weather_location: weatherLocation }),
+    body: JSON.stringify(body),
+    signal,
   });
 }
 
-export function triggerScenario(type: ScenarioType, weatherLocation: WeatherLocation = "Swabi"): Promise<ScenarioResponse> {
+export function triggerScenario(
+  type: ScenarioType,
+  weatherLocation?: WeatherLocation,
+  signal?: AbortSignal
+): Promise<ScenarioResponse> {
+  const body: { type: ScenarioType; weather_location?: WeatherLocation } = { type };
+  if (weatherLocation) body.weather_location = weatherLocation;
   return requestJson<ScenarioResponse>("/api/sim/scenario", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ type, weather_location: weatherLocation }),
+    body: JSON.stringify(body),
+    signal,
   });
 }
 
 export function scanBill(params: {
   file?: File;
   sampleId?: "pesco_1" | "lesco_1";
+  signal?: AbortSignal;
 }): Promise<BillAuditResponse> {
   const formData = new FormData();
   if (params.file) {
@@ -131,6 +186,7 @@ export function scanBill(params: {
   return requestJson<BillAuditResponse>("/api/agent/bill-scan", {
     method: "POST",
     body: formData,
+    signal: params.signal,
   });
 }
 

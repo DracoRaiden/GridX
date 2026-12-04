@@ -26,10 +26,14 @@ export interface UserProfile {
   name: string;
   systemKw: number;
   batteryKwh: number;
+  startingBatteryPct: number;
   dailyProductionKwh: number;
   dailyConsumptionKwh: number;
   minBatteryPct: number;
   maxBuyPricePkr: number;
+  p2pImportLimitKwh: number;
+  p2pExportLimitKwh: number;
+  masjidDonationKwh: number;
   source: "demo" | "manual" | "bill";
 }
 
@@ -37,10 +41,14 @@ export const DEMO_PROFILE: UserProfile = {
   name: "House 14-A",
   systemKw: 10,
   batteryKwh: 10,
+  startingBatteryPct: 50,
   dailyProductionKwh: 43,
   dailyConsumptionKwh: 24,
   minBatteryPct: 30,
   maxBuyPricePkr: 45,
+  p2pImportLimitKwh: 30,
+  p2pExportLimitKwh: 30,
+  masjidDonationKwh: 1,
   source: "demo",
 };
 
@@ -77,6 +85,8 @@ export const DEFAULT_SCENARIO: Scenario = { cloudy: false, hallucination: false,
 export interface NodeStep {
   gen: number;
   use: number;
+  selfConsumed: number;
+  donated: number;
   batteryPct: number;
   online: boolean;
   sold: number;
@@ -182,10 +192,16 @@ const nodeName = (nodes: NodeSpec[], id: string) => nodes.find(n => n.id === id)
 
 export function simulateDay(profile: UserProfile, scenario: Scenario = DEFAULT_SCENARIO): DayResult {
   const nodes = buildNodes(profile, scenario);
-  const soc: Record<string, number> = Object.fromEntries(nodes.map(n => [n.id, n.batteryKwh * 0.5]));
+  const startingBatteryPct = Math.min(100, Math.max(0, profile.startingBatteryPct));
+  const soc: Record<string, number> = Object.fromEntries(
+    nodes.map(n => [n.id, n.batteryKwh * (n.isUser ? startingBatteryPct : 50) / 100])
+  );
   const wasOnline: Record<string, boolean> = Object.fromEntries(nodes.map(n => [n.id, isOnline(n, 0)]));
   const steps: StepResult[] = [];
   let tradeSeq = 0;
+  let remainingP2pImportKwh = Math.max(0, profile.p2pImportLimitKwh);
+  let remainingP2pExportKwh = Math.max(0, profile.p2pExportLimitKwh);
+  let remainingDonationKwh = Math.min(10, Math.max(0, profile.masjidDonationKwh));
 
   // Per-node per-step generation/consumption.
   const genAt = (n: NodeSpec, i: number) => {
@@ -203,6 +219,8 @@ export function simulateDay(profile: UserProfile, scenario: Scenario = DEFAULT_S
     const ns: Record<string, NodeStep> = {};
     const surplus: Record<string, number> = {};
     const deficit: Record<string, number> = {};
+    const marketSurplus: Record<string, number> = {};
+    const marketDeficit: Record<string, number> = {};
 
     for (const n of nodes) {
       const online = isOnline(n, hour + 0.01);
@@ -215,6 +233,7 @@ export function simulateDay(profile: UserProfile, scenario: Scenario = DEFAULT_S
 
       const gen = genAt(n, i);
       const use = useAt(n, i);
+      const selfConsumed = Math.min(gen, use);
       let net = gen - use;
       const cap = n.batteryKwh;
       const minKwh = (cap * n.minBatteryPct) / 100;
@@ -223,6 +242,12 @@ export function simulateDay(profile: UserProfile, scenario: Scenario = DEFAULT_S
         if (net > 0) { const c = Math.min(net, cap - soc[n.id], rate); soc[n.id] += c; net -= c; }
         else if (net < 0) { const d = Math.min(-net, Math.max(0, soc[n.id] - minKwh), rate); soc[n.id] -= d; net += d; }
       }
+      let donated = 0;
+      if (n.isUser && online && hour >= 13 && hour < 16 && net > 0 && remainingDonationKwh > 0) {
+        donated = Math.min(net, remainingDonationKwh);
+        net -= donated;
+        remainingDonationKwh -= donated;
+      }
       // Evening peak: the agent sells spare battery energy it forecasts it will not need tonight.
       if (online && !(scenario.safeMode && n.id === USER_ID) && cap > 0 && hour >= 17 && hour < 22 && net >= 0) {
         let needTonight = 0;
@@ -230,19 +255,25 @@ export function simulateDay(profile: UserProfile, scenario: Scenario = DEFAULT_S
         const spare = soc[n.id] - minKwh - needTonight * 0.9;
         if (spare > 0.05) { const s = Math.min(spare, rate); soc[n.id] -= s; net += s; }
       }
-      ns[n.id] = { gen: r2(gen), use: r2(use), batteryPct: cap > 0 ? Math.round((soc[n.id] / cap) * 100) : 0, online, sold: 0, bought: 0, exported: 0, imported: 0 };
-      if (net > 0) surplus[n.id] = net; else if (net < 0) deficit[n.id] = -net;
+      ns[n.id] = { gen: r2(gen), use: r2(use), selfConsumed: r2(selfConsumed), donated: r2(donated), batteryPct: cap > 0 ? Math.round((soc[n.id] / cap) * 100) : 0, online, sold: 0, bought: 0, exported: 0, imported: 0 };
+      if (net > 0) {
+        surplus[n.id] = net;
+        marketSurplus[n.id] = n.isUser ? Math.min(net, remainingP2pExportKwh) : net;
+      } else if (net < 0) {
+        deficit[n.id] = -net;
+        marketDeficit[n.id] = n.isUser ? Math.min(-net, remainingP2pImportKwh) : -net;
+      }
     }
 
     // --- Market clearing (online nodes only) ---
     const tradable = (id: string) => ns[id].online && !(scenario.safeMode && id === USER_ID);
-    const sellers = Object.keys(surplus).filter(tradable);
-    const supply = sellers.reduce((s, id) => s + surplus[id], 0);
-    const demandAll = Object.keys(deficit).filter(tradable).reduce((s, id) => s + deficit[id], 0);
+    const sellers = Object.keys(marketSurplus).filter(tradable);
+    const supply = sellers.reduce((s, id) => s + marketSurplus[id], 0);
+    const demandAll = Object.keys(marketDeficit).filter(tradable).reduce((s, id) => s + marketDeficit[id], 0);
     const scarcity = supply > 0 ? demandAll / supply : 2;
     const price = Math.round(Math.min(42, Math.max(38, 38 + 2 * Math.min(scarcity, 2))) * 2) / 2;
-    const buyers = Object.keys(deficit).filter(id => tradable(id) && (nodes.find(n => n.id === id)!.maxBuyPricePkr >= price));
-    const demand = buyers.reduce((s, id) => s + deficit[id], 0);
+    const buyers = Object.keys(marketDeficit).filter(id => tradable(id) && (nodes.find(n => n.id === id)!.maxBuyPricePkr >= price));
+    const demand = buyers.reduce((s, id) => s + marketDeficit[id], 0);
     const loadKw = nodes.reduce((s, n) => s + ns[n.id].use, 0) / ECON.STEP_HOURS;
     let transformerPct = Math.round((loadKw / ECON.TRANSFORMER_KW) * 1000) / 10;
     const trades: Trade[] = [];
@@ -255,9 +286,9 @@ export function simulateDay(profile: UserProfile, scenario: Scenario = DEFAULT_S
     if (volume > 0.01) {
       // Pro-rata allocation: every seller gets a fair share of every buyer.
       for (const b of buyers) {
-        const bShare = (deficit[b] / demand) * volume;
+        const bShare = (marketDeficit[b] / demand) * volume;
         for (const s of sellers) {
-          let kwh = (surplus[s] / supply) * bShare;
+          let kwh = (marketSurplus[s] / supply) * bShare;
           if (kwh < 0.005) continue;
           kwh = r2(kwh);
           let p = price;
@@ -271,6 +302,9 @@ export function simulateDay(profile: UserProfile, scenario: Scenario = DEFAULT_S
       }
       transformerPct = Math.round(transformerPct * 0.92 * 10) / 10; // local power avoids upstream transformer import
     } else volume = 0;
+
+    remainingP2pExportKwh = Math.max(0, remainingP2pExportKwh - ns[USER_ID].sold);
+    remainingP2pImportKwh = Math.max(0, remainingP2pImportKwh - ns[USER_ID].bought);
 
     // Residual energy goes to / comes from WAPDA.
     for (const n of nodes) {

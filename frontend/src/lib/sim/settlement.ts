@@ -13,6 +13,8 @@ import { ECON, type DayResult, type Trade } from "./engine";
 export interface NodeTotals {
   produced: number;
   consumed: number;
+  selfConsumed: number;
+  donated: number;
   soldP2P: number;
   boughtP2P: number;
   exportedGrid: number;
@@ -36,7 +38,7 @@ const round = (v: number, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
 
 export function settleNode(day: DayResult, nodeId: string, uptoStep = day.steps.length - 1): NodeTotals {
   const t: NodeTotals = {
-    produced: 0, consumed: 0, soldP2P: 0, boughtP2P: 0, exportedGrid: 0, importedGrid: 0, totalExported: 0,
+    produced: 0, consumed: 0, selfConsumed: 0, donated: 0, soldP2P: 0, boughtP2P: 0, exportedGrid: 0, importedGrid: 0, totalExported: 0,
     baselineExportIncome: 0, baselineImportCost: 0, baselineNet: 0, p2pIncome: 0, p2pCost: 0,
     gridExportIncome: 0, gridImportCost: 0, actualNet: 0, profit: 0, tradeCount: 0, faultyTrades: 0,
   };
@@ -45,6 +47,8 @@ export function settleNode(day: DayResult, nodeId: string, uptoStep = day.steps.
     if (!n) continue;
     t.produced += n.gen;
     t.consumed += n.use;
+    t.selfConsumed += n.selfConsumed;
+    t.donated += n.donated;
     t.soldP2P += n.sold;
     t.boughtP2P += n.bought;
     t.exportedGrid += n.exported;
