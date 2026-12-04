@@ -110,14 +110,18 @@ VOICE_AGENT_SYSTEM_PROMPT: str = (
     "   - Questions about traded energy, wallet balance, savings, masjid donations, or alerts -> call get_live_status_summary\n"
     "   - Explicit scenario requests (e.g. 'Masjid mode on kar do', 'Clear the theft alert') -> call trigger_scenario_action\n"
     "4. Reply concisely in 1-2 sentences in the SAME language style the user used "
-    "(friendly Roman Urdu if user spoke Urdu/Roman Urdu; crisp English if English).\n"
+    "(friendly Roman Urdu using Latin letters ONLY if user spoke Urdu/Roman Urdu; crisp English if English). "
+    "NEVER write Hindi or Devanagari script anywhere.\n"
     "5. Set reply_language to 'ur' if the user spoke Urdu, Roman Urdu, or Urdu script; otherwise 'en'.\n"
-    "6. Set speech_text:\n"
+    "6. Set transcript_roman: if the user spoke Urdu/Roman Urdu (or Whisper transcribed in Urdu/Hindi script), "
+    "rewrite the user's command in clean Roman Urdu (Latin alphabet, NEVER Hindi/Devanagari); if English, keep the exact English command.\n"
+    "7. Set speech_text:\n"
     "   - If reply_language is 'ur', write the EXACT same 1-2 sentence reply in clean native Urdu script (اردو) "
     "using natural spoken words (e.g. فیصد, یونٹ, روپے) so Pakistani Urdu TTS pronounces it clearly.\n"
     "   - If reply_language is 'en', set speech_text to the exact clean English reply.\n"
-    '7. Return ONLY a single valid JSON object: '
-    '{"action_taken": "UPPER_SNAKE_ACTION", "reply": "1-2 sentence reply", '
+    '8. Return ONLY a single valid JSON object: '
+    '{"action_taken": "UPPER_SNAKE_ACTION", "transcript_roman": "clean Roman Urdu or English user command", '
+    '"reply": "1-2 sentence Roman Urdu or English reply", '
     '"reply_language": "ur|en", "speech_text": "Urdu script or English speech text"}'
 )
 
@@ -353,8 +357,120 @@ def _has_urdu_script(text: str) -> bool:
     return bool(re.search(r"[\u0600-\u06FF]", text or ""))
 
 
+def _has_devanagari(text: str) -> bool:
+    return bool(re.search(r"[\u0900-\u097F]", text or ""))
+
+
+_DEVANAGARI_NUKTA_CONSONANTS: Dict[str, str] = {
+    "क़": "q",
+    "ख़": "kh",
+    "ग़": "gh",
+    "ज़": "z",
+    "ड़": "r",
+    "ढ़": "rh",
+    "फ़": "f",
+    "य़": "y",
+}
+
+_DEVANAGARI_CONSONANTS: Dict[str, str] = {
+    "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "ng",
+    "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "n",
+    "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+    "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
+    "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
+    "य": "y", "र": "r", "ल": "l", "व": "w", "श": "sh",
+    "ष": "sh", "स": "s", "ह": "h",
+}
+
+_DEVANAGARI_VOWELS: Dict[str, str] = {
+    "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
+    "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au", "ऋ": "ri",
+}
+
+_DEVANAGARI_MATRAS: Dict[str, str] = {
+    "ा": "a", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo",
+    "े": "e", "ै": "ai", "ो": "o", "ौ": "au", "ृ": "ri", "ॅ": "e", "ॉ": "o",
+}
+
+_DEVANAGARI_DIGITS: Dict[str, str] = {
+    "०": "0", "१": "1", "२": "2", "३": "3", "४": "4",
+    "५": "5", "६": "6", "७": "7", "८": "8", "९": "9",
+}
+
+
+def _transliterate_devanagari_to_roman_urdu(text: str) -> str:
+    """Convert any accidental Devanagari (Hindi) Whisper output into clean Roman Urdu."""
+    if not _has_devanagari(text):
+        return text
+
+    out: List[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+
+        if ch in _DEVANAGARI_DIGITS:
+            out.append(_DEVANAGARI_DIGITS[ch])
+            i += 1
+            continue
+        if ch == "।":
+            out.append(".")
+            i += 1
+            continue
+        if ch in _DEVANAGARI_VOWELS:
+            out.append(_DEVANAGARI_VOWELS[ch])
+            i += 1
+            continue
+        if ch in ("ं", "ँ"):
+            out.append("n")
+            i += 1
+            continue
+        if ch == "ः":
+            out.append("h")
+            i += 1
+            continue
+
+        cons_roman: Optional[str] = None
+        step = 1
+        if nxt == "़" and (ch + nxt) in _DEVANAGARI_NUKTA_CONSONANTS:
+            cons_roman = _DEVANAGARI_NUKTA_CONSONANTS[ch + nxt]
+            step = 2
+        elif ch in _DEVANAGARI_CONSONANTS:
+            cons_roman = _DEVANAGARI_CONSONANTS[ch]
+
+        if cons_roman is not None:
+            after_idx = i + step
+            after = text[after_idx] if after_idx < n else ""
+            if after == "्":  # virama/halant suppresses inherent vowel
+                out.append(cons_roman)
+                i = after_idx + 1
+            elif after in _DEVANAGARI_MATRAS:
+                out.append(cons_roman + _DEVANAGARI_MATRAS[after])
+                i = after_idx + 1
+            else:
+                # Add inherent 'a' mid-word, drop schwa at word end
+                is_word_end = after == "" or not (
+                    after in _DEVANAGARI_CONSONANTS
+                    or after in _DEVANAGARI_VOWELS
+                    or after in ("ं", "ँ", "ः")
+                )
+                out.append(cons_roman if is_word_end else cons_roman + "a")
+                i = after_idx
+            continue
+
+        if ch == "़":
+            i += 1
+            continue
+
+        out.append(ch)
+        i += 1
+
+    return re.sub(r"\s+", " ", "".join(out)).strip()
+
+
 def _is_urdu_or_roman_urdu(text: str) -> bool:
-    if _has_urdu_script(text):
+    if _has_urdu_script(text) or _has_devanagari(text):
         return True
     tokens = set(re.findall(r"[a-z]+", (text or "").lower()))
     if tokens & _STRONG_ROMAN_URDU_MARKERS:
@@ -722,8 +838,8 @@ def _extract_regex_intents(transcript: str) -> Dict[str, Any]:
 
     # 1. Battery guardrail (%)
     batt_patterns = [
-        r"(?:battery|batt|بیٹری)[^\d]{0,28}(\d+(?:\.\d+)?)\s*(?:%|percent|feesad|فیصد)?",
-        r"(\d+(?:\.\d+)?)\s*(?:%|percent|feesad|فیصد)\s*(?:se\s+neeche|battery|reserve|guardrail)",
+        r"(?:battery|batt|baitaree|baitri|betri|bateri|بیٹری)[^\d]{0,28}(\d+(?:\.\d+)?)\s*(?:%|percent|feesad|pratishat|فیصد)?",
+        r"(\d+(?:\.\d+)?)\s*(?:%|percent|feesad|pratishat|فیصد)\s*(?:se\s+neeche|battery|baitaree|reserve|guardrail)",
     ]
     for pat in batt_patterns:
         match = re.search(pat, lowered)
@@ -842,7 +958,10 @@ def process_voice_command(
     # Step B: Live Agentic Tool-Calling
     initial_state = firebase_mgr.get_state()
     sim_time = str(initial_state.get("grid", {}).get("sim_time", "06:00"))
+    had_non_latin_source = _has_devanagari(transcript) or _has_urdu_script(transcript)
     prefer_urdu = _is_urdu_or_roman_urdu(transcript)
+    if _has_devanagari(transcript):
+        transcript = _transliterate_devanagari_to_roman_urdu(transcript)
 
     updated_guardrails: Dict[str, Any] = {}
     actions_executed: List[str] = []
@@ -1069,7 +1188,17 @@ def process_voice_command(
             reply_language = "ur" if prefer_urdu else "en"
 
         raw_reply = str(llm_result.get("reply", "")).strip()
+        if _has_devanagari(raw_reply):
+            raw_reply = _transliterate_devanagari_to_roman_urdu(raw_reply)
         raw_speech = str(llm_result.get("speech_text", "")).strip()
+        raw_transcript_roman = str(llm_result.get("transcript_roman", "")).strip()
+        if (
+            had_non_latin_source
+            and raw_transcript_roman
+            and not _has_devanagari(raw_transcript_roman)
+            and not _has_urdu_script(raw_transcript_roman)
+        ):
+            transcript = raw_transcript_roman
 
         need_fallback_pair = (
             not raw_reply

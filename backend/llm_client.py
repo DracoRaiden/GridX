@@ -39,9 +39,11 @@ VISION_IMAGE_TOKEN_COST: int = 2048
 VISION_MAX_DIMENSION_PX: int = 1600
 VISION_MAX_BYTES: int = 3 * 1024 * 1024
 WHISPER_DOMAIN_PROMPT: str = (
-    "Urdu, Roman Urdu, and English Pakistani household electricity trading commands: "
-    "bijli, battery, percent, unit, kWh, masjid, donate, WAPDA, PESCO, LESCO, "
-    "solar, Echo-Grid, rupees, mehngi, sasti, bech do, khareed lo."
+    "Meri battery 40 percent se neeche na jaye. "
+    "Aaj 3 baje 2 unit masjid ko donate kar do. "
+    "Shop ka max buy price 42 rupees rakho. "
+    "Aaj kitni bijli trade hui hai? "
+    "Set battery reserve to 40 percent. Echo-Grid solar WAPDA PESCO LESCO."
 )
 ALLOWED_WHISPER_AUDIO_EXTENSIONS = frozenset(
     {".flac", ".mp3", ".mp4", ".mpeg", ".mpga", ".m4a", ".ogg", ".wav", ".webm"}
