@@ -17,6 +17,9 @@ TRANSFORMER_CAP_PCT: float = 80.0
 GridStatus = Literal["NORMAL", "WARNING", "CRITICAL", "THROTTLED", "ISOLATED"]
 ActiveScenario = Literal["NONE", "CLOUD_DROP", "PEAK_SPIKE", "KUNDA_THEFT", "MASJID_MODE"]
 ScenarioType = Literal["CLOUD_DROP", "PEAK_SPIKE", "KUNDA_THEFT", "MASJID_MODE", "CLEAR"]
+CityKey = Literal["swabi", "peshawar", "islamabad", "lahore"]
+WeatherTrend = Literal["RISING", "DROPPING", "STABLE"]
+WeatherSource = Literal["open-meteo-live", "clear-sky-demo", "synthetic-fallback"]
 WeatherLocation = Literal["Swabi", "Peshawar", "Lahore", "Islamabad"]
 
 

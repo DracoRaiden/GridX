@@ -165,6 +165,7 @@ export function sendVoiceCommand(
     audio?: Blob | File;
     text?: string;
     ttsEnabled?: boolean;
+    signal?: AbortSignal;
   },
   ttsEnabled = true
 ): Promise<VoiceCommandResponse> {
@@ -180,5 +181,6 @@ export function sendVoiceCommand(
   return requestJson<VoiceCommandResponse>("/api/agent/voice-command", {
     method: "POST",
     body: formData,
+    signal: params.signal,
   });
 }

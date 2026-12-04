@@ -51,6 +51,7 @@ from schemas import (  # noqa: E402
     VoiceCommandResponse,
     WeatherLocation,
     WeatherResponse,
+    WeatherSnapshot,
     build_initial_firebase_state,
 )
 import weather_service  # noqa: E402
