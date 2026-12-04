@@ -89,7 +89,7 @@ export default function GuidedTourOverlay({
   const remainingMsRef = useRef(60_000);
   const deadlineTimerRef = useRef<number | null>(null);
 
-  const active = status === "starting" || status === "running" || status === "paused" || status === "restoring";
+  const active = status !== "idle";
 
   useEffect(() => {
     statusRef.current = status;
@@ -420,7 +420,7 @@ export default function GuidedTourOverlay({
             </h2>
             <p className="mt-1 text-[10px] leading-5 text-slate-400">{message}</p>
           </div>
-          <button type="button" onClick={() => finishForRestore("Tour exited. Restore your saved grid state or keep the changes made during the tour.")} aria-label="Exit guided tour" className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg border border-slate-700 text-slate-400 hover:text-white">
+          <button type="button" onClick={() => status === "restore_offer" ? keepTourResults() : finishForRestore("Tour exited. Restore your saved grid state or keep the changes made during the tour.")} aria-label="Exit guided tour" className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg border border-slate-700 text-slate-400 hover:text-white">
             <X className="h-4 w-4" />
           </button>
         </header>

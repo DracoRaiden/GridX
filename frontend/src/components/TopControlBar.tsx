@@ -123,7 +123,7 @@ export default function TopControlBar({
           style={{ borderColor: guidedTourStep ? undefined : "var(--solis-border)" }}
         >
           <Sparkles className="h-3.5 w-3.5" />
-          <span>{guidedTourActive ? "Guided Tour Live" : "Guided Tour"}</span>
+          <span>{guidedTourActive ? guidedTourStep ? "Guided Tour Live" : "Tour Review" : "Guided Tour"}</span>
         </button>
 
         <button
