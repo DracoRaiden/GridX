@@ -937,7 +937,7 @@ export default function DashboardPage() {
             isManager ? (
               <>
                 <ChaosControlBar active={realtime.grid.active_scenario} notify={notify} weatherLocation={weatherLocation} />
-                <div className="grid gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(300px,.6fr)]">
+                <div className="grid gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(360px,.85fr)]">
                   <AgentReasoningTerminal
                     logs={realtime.logs}
                     title="Complete Society Transaction History"
