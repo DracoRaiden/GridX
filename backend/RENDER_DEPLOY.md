@@ -61,6 +61,8 @@ Copy the printed `FIREBASE_SERVICE_ACCOUNT_JSON` and `FIREBASE_DATABASE_URL` val
 | `FIREBASE_SERVICE_ACCOUNT_PATH` | *(leave unset on Render)* | No | Local file fallback only; ignored when `FIREBASE_SERVICE_ACCOUNT_JSON` is set. |
 | `ALLOWED_ORIGINS` | `http://localhost:3000,https://<your-frontend>.vercel.app` | Yes | Comma-separated exact allowed frontend origins (no trailing slash). |
 | `ALLOWED_ORIGIN_REGEX` | `https://.*\.vercel\.app` | Yes | Allows Vercel preview & production deployments automatically. |
+| `DEFAULT_WEATHER_CITY` | `swabi` | No | Default Pakistani society location for Open-Meteo irradiance (`swabi`, `peshawar`, `islamabad`, `lahore`). |
+| `USE_LIVE_WEATHER` | `true` | No | Enables live Open-Meteo tilted rooftop solar irradiance (`false` falls back to synthetic curves). |
 | `GEMINI_API_KEY` | *(optional / leave blank)* | No | Reserved optional key from `.env.example`; not required for Groq runtime. |
 | `GEMINI_MODEL` | `gemini-2.5-flash` | No | Optional default from `.env.example`. |
 

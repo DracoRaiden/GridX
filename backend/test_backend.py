@@ -26,6 +26,8 @@ import struct
 import sys
 from types import SimpleNamespace
 from typing import Any, Dict, List, Tuple
+from unittest.mock import patch
+import urllib.error
 import wave
 
 import httpx
@@ -70,6 +72,7 @@ from orchestrator import GridGuardianAgent  # noqa: E402
 import physics  # noqa: E402
 from samples import get_sample_bill  # noqa: E402
 from schemas import FirebaseRootState, build_initial_firebase_state  # noqa: E402
+import weather_service  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -149,6 +152,7 @@ def _make_offline_manager() -> FirebaseManager:
 
 def test_a_full_48_step_stress(client: TestClient) -> Dict[str, Any]:
     os.environ["USE_MOCK_AGENTS"] = "true"
+    os.environ["USE_LIVE_WEATHER"] = "false"
 
     reset_resp = client.post("/api/sim/reset", json={})
     assert reset_resp.status_code == 200, f"/api/sim/reset failed: {reset_resp.text}"
@@ -281,6 +285,7 @@ def test_a_full_48_step_stress(client: TestClient) -> Dict[str, Any]:
 
 def test_b_guardrail_persistence_loop(client: TestClient) -> None:
     os.environ["USE_MOCK_AGENTS"] = "true"
+    os.environ["USE_LIVE_WEATHER"] = "false"
     assert client.post("/api/sim/reset", json={}).status_code == 200
 
     # 1. Bill scan (pesco_1 -> PROSUMER 2026 NEPRA math)
@@ -391,6 +396,7 @@ def test_b_guardrail_persistence_loop(client: TestClient) -> None:
 
 def test_c_chaos_scenarios_and_recovery(client: TestClient) -> None:
     os.environ["USE_MOCK_AGENTS"] = "true"
+    os.environ["USE_LIVE_WEATHER"] = "false"
     assert client.post("/api/sim/reset", json={}).status_code == 200
 
     # Advance to daytime solar peak (13:00, step_index=14)
@@ -460,6 +466,7 @@ def test_c_chaos_scenarios_and_recovery(client: TestClient) -> None:
 
 def test_d_concurrency_race_condition(client: TestClient) -> None:
     os.environ["USE_MOCK_AGENTS"] = "true"
+    os.environ["USE_LIVE_WEATHER"] = "false"
     assert client.post("/api/sim/reset", json={}).status_code == 200
     assert client.post("/api/sim/tick", json={"step_delta": 12}).status_code == 200  # 12:00
 
@@ -508,6 +515,7 @@ def test_d_concurrency_race_condition(client: TestClient) -> None:
 
 def test_e_hygiene_silence_and_unit_invariants(client: TestClient) -> None:
     os.environ["USE_MOCK_AGENTS"] = "true"
+    os.environ["USE_LIVE_WEATHER"] = "false"
 
     # E1. Pure-silence 1s WAV -> HTTP 400 (no "Thank you." hallucination)
     silent_wav = _make_wav_bytes(duration_sec=1.0, sample_rate=16000, freq_hz=0.0, amplitude=0)
@@ -811,6 +819,7 @@ def test_f_live_groq_sanity_check(client: TestClient) -> Dict[str, Any]:
         return {"skipped": True}
 
     os.environ["USE_MOCK_AGENTS"] = "false"
+    os.environ["USE_LIVE_WEATHER"] = "true"
     calls_before = llm_client.get_metrics()["total_calls"]
 
     assert client.post("/api/sim/reset", json={}).status_code == 200
@@ -831,6 +840,7 @@ def test_f_live_groq_sanity_check(client: TestClient) -> Dict[str, Any]:
     assert health["service"] == "echogrid-api"
     assert health["llm_provider"] == "groq"
     assert health["groq_configured"] is True
+    assert health["weather_provider"] == "open-meteo"
 
     metrics = health["llm_metrics"]
     assert metrics["total_calls"] > calls_before, "Expected live Groq API calls during Test F"
@@ -854,8 +864,168 @@ def test_f_live_groq_sanity_check(client: TestClient) -> Dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# TEST G: Real-Time Weather & Solar Irradiance Grounding (Open-Meteo)
+# ---------------------------------------------------------------------------
+
+
+def test_g_realtime_weather_grounding(client: TestClient) -> Dict[str, Any]:
+    os.environ["USE_MOCK_AGENTS"] = "true"
+    os.environ["USE_LIVE_WEATHER"] = "true"
+
+    # G1. Live Open-Meteo Fetch Test + TTL Cache Hit Verification
+    weather_service.clear_weather_cache()
+    stats_before = weather_service.get_cache_stats()
+
+    w_resp_1 = client.get("/api/weather?city=swabi")
+    assert w_resp_1.status_code == 200, f"GET /api/weather?city=swabi failed: {w_resp_1.text}"
+    summary_1 = w_resp_1.json()
+    assert summary_1["city"] == "swabi"
+    assert summary_1["city_label"] == "Swabi / Topi (KP)"
+    assert summary_1["source"] == "open-meteo-live", f"Expected open-meteo-live, got {summary_1}"
+    assert summary_1["peak_irradiance_wm2"] >= 0.0
+    assert summary_1["peak_solar_kw"] >= 0.0
+    assert len(summary_1["supported_cities"]) == 4
+
+    stats_after_first = weather_service.get_cache_stats()
+    assert stats_after_first["live_fetches"] == stats_before["live_fetches"] + 1
+
+    # Second call MUST hit the in-memory TTL cache without calling urllib.request.urlopen
+    with patch("weather_service.urllib.request.urlopen", side_effect=AssertionError("Should hit TTL cache")):
+        w_resp_2 = client.get("/api/weather?city=swabi")
+    assert w_resp_2.status_code == 200, f"Cached GET /api/weather?city=swabi failed: {w_resp_2.text}"
+    summary_2 = w_resp_2.json()
+    assert summary_2["source"] == "open-meteo-live"
+    assert summary_2["fetched_at"] == summary_1["fetched_at"]
+    stats_after_second = weather_service.get_cache_stats()
+    assert stats_after_second["live_fetches"] == stats_after_first["live_fetches"]
+    assert stats_after_second["cache_hits"] >= stats_after_first["cache_hits"] + 1
+
+    # Unknown city -> HTTP 400
+    bad_city_resp = client.get("/api/weather?city=atlantis")
+    assert bad_city_resp.status_code == 400, f"Expected HTTP 400 for unknown city, got {bad_city_resp.status_code}"
+
+    # Verify /health exposes weather_provider
+    health_resp = client.get("/health")
+    assert health_resp.status_code == 200
+    assert health_resp.json()["weather_provider"] == "open-meteo"
+
+    # G2. City Switch Test (lahore -> reset preserves lahore -> swabi)
+    assert client.post("/api/sim/reset", json={}).status_code == 200
+    assert client.post("/api/sim/tick", json={"step_delta": 14}).status_code == 200  # 13:00
+
+    loc_lahore = client.post("/api/sim/location", json={"city": "lahore"})
+    assert loc_lahore.status_code == 200, f"POST /api/sim/location (lahore) failed: {loc_lahore.text}"
+    loc_lahore_data = loc_lahore.json()
+    assert loc_lahore_data["status"] == "ok"
+    assert loc_lahore_data["city"] == "lahore"
+    assert loc_lahore_data["weather"]["city"] == "lahore"
+    assert loc_lahore_data["weather"]["source"] == "open-meteo-live"
+
+    st_lahore = firebase_manager.get_state()
+    assert st_lahore["grid"]["weather"]["city"] == "lahore"
+    switch_logs_lahore = [
+        e for e in st_lahore["logs"].values()
+        if e["agent"] == "GRID_GUARDIAN" and e["action"] == "SWITCH_LOCATION"
+    ]
+    assert len(switch_logs_lahore) >= 1, "Expected SWITCH_LOCATION log after switching to lahore"
+
+    # CLOUD_DROP must visibly spike cloud_cover_pct WITHOUT mutating cached Open-Meteo data
+    cached_before_cloud = weather_service.get_step_weather("lahore", 14)["cloud_cover_pct"]
+    cloud_resp = client.post("/api/sim/scenario", json={"type": "CLOUD_DROP"})
+    assert cloud_resp.status_code == 200, cloud_resp.text
+    st_cloud = firebase_manager.get_state()
+    assert st_cloud["grid"]["weather"]["cloud_cover_pct"] >= 85.0
+    assert weather_service.get_step_weather("lahore", 14)["cloud_cover_pct"] == cached_before_cloud
+    assert client.post("/api/sim/scenario", json={"type": "CLEAR"}).status_code == 200
+
+    # Reset preserves currently selected city ('lahore')
+    reset_keep = client.post("/api/sim/reset", json={})
+    assert reset_keep.status_code == 200
+    assert reset_keep.json()["state"]["grid"]["weather"]["city"] == "lahore"
+    assert reset_keep.json()["state"]["grid"]["weather"]["source"] == "open-meteo-live"
+
+    # G2b. Clear-Sky Demo Mode (use_live_weather=False) persists across ticks & resets without mutating cache
+    assert client.post("/api/sim/tick", json={"step_delta": 14}).status_code == 200  # 13:00
+    demo_resp = client.post(
+        "/api/sim/location",
+        json={"city": "lahore", "use_live_weather": False},
+    )
+    assert demo_resp.status_code == 200, f"Clear-sky demo switch failed: {demo_resp.text}"
+    demo_data = demo_resp.json()
+    assert demo_data["city"] == "lahore"
+    assert demo_data["weather"]["source"] == "clear-sky-demo"
+    assert demo_data["weather"]["cloud_cover_pct"] == 8.0
+    assert demo_data["house_a_solar_kw"] >= 7.0, (
+        f"Expected sunny clear-sky 13:00 solar >= 7.0 kW, got {demo_data['house_a_solar_kw']}"
+    )
+    # Cached Open-Meteo response for lahore must remain untouched
+    assert weather_service.get_step_weather("lahore", 14, use_live_weather=True)["source"] == "open-meteo-live"
+
+    # Subsequent tick preserves clear-sky-demo mode and city
+    demo_tick = client.post("/api/sim/tick", json={"step_delta": 1})
+    assert demo_tick.status_code == 200, demo_tick.text
+    st_demo_tick = firebase_manager.get_state()
+    assert st_demo_tick["grid"]["weather"]["city"] == "lahore"
+    assert st_demo_tick["grid"]["weather"]["source"] == "clear-sky-demo"
+    assert st_demo_tick["grid"]["weather"]["cloud_cover_pct"] == 8.0
+
+    # Reset preserves BOTH city ('lahore') and clear-sky-demo mode
+    reset_demo = client.post("/api/sim/reset", json={})
+    assert reset_demo.status_code == 200
+    assert reset_demo.json()["state"]["grid"]["weather"]["city"] == "lahore"
+    assert reset_demo.json()["state"]["grid"]["weather"]["source"] == "clear-sky-demo"
+
+    # Switch back to live Swabi
+    loc_swabi = client.post(
+        "/api/sim/location",
+        json={"city": "swabi", "use_live_weather": True},
+    )
+    assert loc_swabi.status_code == 200, f"POST /api/sim/location (swabi) failed: {loc_swabi.text}"
+    st_swabi = firebase_manager.get_state()
+    assert st_swabi["grid"]["weather"]["city"] == "swabi"
+    assert st_swabi["grid"]["weather"]["source"] == "open-meteo-live"
+    switch_logs_swabi = [
+        e for e in st_swabi["logs"].values()
+        if e["agent"] == "GRID_GUARDIAN" and e["action"] == "SWITCH_LOCATION"
+    ]
+    assert len(switch_logs_swabi) >= 1, "Expected SWITCH_LOCATION log after switching back to swabi"
+
+    # G3. Offline Fallback Test (mock URLError -> synthetic-fallback + /api/sim/tick HTTP 200)
+    weather_service.clear_weather_cache()
+    with patch(
+        "weather_service.urllib.request.urlopen",
+        side_effect=urllib.error.URLError("Simulated network outage"),
+    ):
+        fb_step = weather_service.get_step_weather("swabi", 14)
+        assert fb_step["source"] == "synthetic-fallback"
+        assert fb_step["solar_kw"] > 0.0
+
+        tick_fb = client.post("/api/sim/tick", json={"step_delta": 1})
+        assert tick_fb.status_code == 200, f"Offline fallback tick failed: {tick_fb.text}"
+        st_fb = firebase_manager.get_state()
+        assert st_fb["grid"]["weather"]["source"] == "synthetic-fallback"
+
+    # Restore live cached reading for Swabi at 13:00 for final report
+    weather_service.clear_weather_cache()
+    swabi_midday = weather_service.get_step_weather("swabi", 14)
+    assert swabi_midday["source"] == "open-meteo-live"
+
+    print(
+        "[TEST G PASS] Real-time Open-Meteo weather grounding | "
+        f"Swabi 13:00: {swabi_midday['irradiance_wm2']:.1f} W/m², {swabi_midday['cloud_cover_pct']:.1f}% clouds, "
+        f"{swabi_midday['temperature_c']:.1f}°C -> {swabi_midday['solar_kw']:.2f} kW ({swabi_midday['trend']}) | "
+        "TTL cache hit verified, lahore <-> swabi switch & offline fallback PASS"
+    )
+    return {
+        "swabi_forecast_summary": summary_1,
+        "swabi_1300_reading": swabi_midday,
+    }
+
+
 def main() -> None:
     original_mock_env = os.environ.get("USE_MOCK_AGENTS")
+    original_live_weather_env = os.environ.get("USE_LIVE_WEATHER")
     client = TestClient(app)
     try:
         summary_24h = test_a_full_48_step_stress(client)
@@ -863,22 +1033,30 @@ def main() -> None:
         test_c_chaos_scenarios_and_recovery(client)
         test_d_concurrency_race_condition(client)
         test_e_hygiene_silence_and_unit_invariants(client)
+        weather_summary = test_g_realtime_weather_grounding(client)
         live_summary = test_f_live_groq_sanity_check(client)
 
-        # Leave simulation in clean reset state at 06:00 after tests complete
+        # Leave simulation in clean reset state at 06:00 (Swabi) after tests complete
         os.environ["USE_MOCK_AGENTS"] = "true"
+        os.environ["USE_LIVE_WEATHER"] = "true"
         assert client.post("/api/sim/reset", json={}).status_code == 200
 
         print("\n=== 24-HOUR SIMULATED TOTALS (TEST A) ===")
         print(json.dumps(summary_24h, indent=2))
+        print("\n=== LIVE SWABI WEATHER READING (TEST G) ===")
+        print(json.dumps(weather_summary, indent=2))
         print("\n=== LIVE GROQ SANITY CHECK (TEST F) ===")
         print(json.dumps(live_summary, indent=2))
-        print("\nALL BACKEND MILESTONE 4 TESTS PASSED (100%).")
+        print("\nALL BACKEND MILESTONE 4 + WEATHER TESTS PASSED (100%).")
     finally:
         if original_mock_env is None:
             os.environ.pop("USE_MOCK_AGENTS", None)
         else:
             os.environ["USE_MOCK_AGENTS"] = original_mock_env
+        if original_live_weather_env is None:
+            os.environ.pop("USE_LIVE_WEATHER", None)
+        else:
+            os.environ["USE_LIVE_WEATHER"] = original_live_weather_env
 
 
 if __name__ == "__main__":

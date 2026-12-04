@@ -6,6 +6,7 @@ import { Activity, ChevronDown, Database, Moon, Pause, Play, RotateCcw, ScanLine
 import { checkHealth, resetSim, tickSim } from "@/lib/api";
 import type { GridState } from "@/types/grid";
 import BillScannerModal from "./BillScannerModal";
+import WeatherPill from "./WeatherPill";
 
 interface Props {
   grid: GridState;
@@ -67,7 +68,7 @@ export default function TopControlBar({ grid, firebaseConnected, notify, title, 
   return (
     <>
       <header className="solis-sidebar sticky top-0 z-40 flex min-h-[68px] flex-wrap items-center justify-between gap-2 border-b px-4 py-2 lg:px-6">
-        <div className="flex min-w-[170px] items-center gap-3"><div><p className="text-sm font-bold">{title}</p><p className="text-[9px] solis-muted">Sector C Private Society • Grid {gridStatus}</p></div><div className="hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 sm:flex" style={{ borderColor: "var(--solis-border)" }}>{isNight ? <Moon className="h-3.5 w-3.5 text-indigo-400" /> : <Sun className="h-3.5 w-3.5 text-orange-500" />}<span className="font-mono text-xs font-bold">{grid.sim_time}</span><span className="text-[8px] solis-muted">STEP {grid.step_index}/48</span></div><span className={`hidden rounded-full border px-2.5 py-1.5 text-[9px] font-bold md:block ${statusClass}`}>{gridStatus}</span></div>
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3"><div><p className="text-sm font-bold">{title}</p><p className="text-[9px] solis-muted">Sector C Private Society • Grid {gridStatus}</p></div><div className="hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 sm:flex" style={{ borderColor: "var(--solis-border)" }}>{isNight ? <Moon className="h-3.5 w-3.5 text-indigo-400" /> : <Sun className="h-3.5 w-3.5 text-orange-500" />}<span className="font-mono text-xs font-bold">{grid.sim_time}</span><span className="text-[8px] solis-muted">STEP {grid.step_index}/48</span></div><WeatherPill weather={grid.weather} notify={notify} /><span className={`hidden rounded-full border px-2.5 py-1.5 text-[9px] font-bold md:block ${statusClass}`}>{gridStatus}</span></div>
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           <div className="flex items-center rounded-xl border p-1" style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}>
             <button onClick={runReset} disabled={resetLoading} className="grid h-8 w-8 place-items-center rounded-lg solis-muted hover:bg-orange-500/10 hover:text-orange-500" title="Reset simulation"><RotateCcw className={`h-3.5 w-3.5 ${resetLoading ? "animate-spin" : ""}`} /></button>

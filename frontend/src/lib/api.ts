@@ -1,11 +1,14 @@
 import type {
   BillAuditResponse,
+  CityId,
   HealthResponse,
+  LocationResponse,
   ScenarioResponse,
   ScenarioType,
   SimResetResponse,
   SimTickResponse,
   VoiceCommandResponse,
+  WeatherSummaryResponse,
 } from "@/types/grid";
 
 const API_BASE_URL =
@@ -30,6 +33,28 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function checkHealth(): Promise<HealthResponse> {
   return requestJson<HealthResponse>("/health", { method: "GET" });
+}
+
+export function getWeather(city?: CityId): Promise<WeatherSummaryResponse> {
+  const query = city ? `?city=${encodeURIComponent(city)}` : "";
+  return requestJson<WeatherSummaryResponse>(`/api/weather${query}`, {
+    method: "GET",
+  });
+}
+
+export function setLocation(
+  city: CityId,
+  useLiveWeather?: boolean
+): Promise<LocationResponse> {
+  const payload: { city: CityId; use_live_weather?: boolean } = { city };
+  if (typeof useLiveWeather === "boolean") {
+    payload.use_live_weather = useLiveWeather;
+  }
+  return requestJson<LocationResponse>("/api/sim/location", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
 }
 
 export function resetSim(): Promise<SimResetResponse> {

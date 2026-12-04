@@ -33,6 +33,9 @@ This document is the binding integration contract between the **Backend (`backen
 ### Enum / Status Values
 - `grid.status`: `"NORMAL" | "WARNING" | "CRITICAL" | "THROTTLED" | "ISOLATED"`
 - `grid.active_scenario`: `"NONE" | "CLOUD_DROP" | "PEAK_SPIKE" | "KUNDA_THEFT" | "MASJID_MODE"`
+- `grid.weather.city`: `"swabi" | "peshawar" | "islamabad" | "lahore"` *(optional additive weather object)*
+- `grid.weather.trend`: `"RISING" | "DROPPING" | "STABLE"`
+- `grid.weather.source`: `"open-meteo-live" | "clear-sky-demo" | "synthetic-fallback"`
 
 ### Root JSON Structure
 ```json
@@ -52,6 +55,18 @@ This document is the binding integration contract between the **Backend (`backen
       "leak_kw": 0.0,
       "isolated_node": null,
       "explanation": ""
+    },
+    "weather": {
+      "city": "swabi",
+      "city_label": "Swabi / Topi (KP)",
+      "irradiance_wm2": 0.0,
+      "cloud_cover_pct": 15.0,
+      "temperature_c": 14.0,
+      "next_hour_irradiance_wm2": 65.0,
+      "next_hour_cloud_cover_pct": 18.0,
+      "trend": "RISING",
+      "source": "open-meteo-live",
+      "fetched_at": "2026-12-04T06:00:00Z"
     }
   },
   "houses": {
@@ -118,7 +133,65 @@ Base URL (local): `http://localhost:8000`
 ### `GET /health`
 - **Response (`200 OK`):**
   ```json
-  { "status": "ok", "service": "echogrid-api" }
+  { "status": "ok", "service": "echogrid-api", "weather_provider": "open-meteo" }
+  ```
+
+### `GET /api/weather?city=swabi`
+- **Query Params:** Optional `city` (`"swabi" | "peshawar" | "islamabad" | "lahore"`, defaults to `"swabi"`). Returns HTTP `400` on unsupported city.
+- **Behavior:** Fetches and caches (15-minute TTL) live Open-Meteo tilted rooftop irradiance (`tilt=32, azimuth=0, timezone=Asia/Karachi`) for the selected Pakistani society city, with graceful `synthetic-fallback` on timeout/offline.
+- **Response (`200 OK`):**
+  ```json
+  {
+    "city": "swabi",
+    "city_label": "Swabi / Topi (KP)",
+    "lat": 34.0708,
+    "lon": 72.6436,
+    "tilt_deg": 32,
+    "azimuth_deg": 0,
+    "peak_irradiance_wm2": 685.0,
+    "peak_irradiance_time": "13:00",
+    "peak_solar_kw": 5.75,
+    "peak_solar_time": "13:00",
+    "avg_daytime_cloud_cover_pct": 18.0,
+    "avg_daytime_temperature_c": 19.4,
+    "source": "open-meteo-live",
+    "fetched_at": "2026-12-04T06:00:00Z",
+    "cache_ttl_seconds": 900,
+    "supported_cities": [
+      { "city": "swabi", "label": "Swabi / Topi (KP)", "lat": 34.0708, "lon": 72.6436 }
+    ]
+  }
+  ```
+
+### `POST /api/sim/location`
+- **Request Body:**
+  ```json
+  {
+    "city": "swabi | peshawar | islamabad | lahore",
+    "use_live_weather": true
+  }
+  ```
+  *(Optional `use_live_weather`: defaults to `true` for live Open-Meteo irradiance; set `false` for sunny Clear-Sky Demo mode (`source: "clear-sky-demo"`, `cloud_cover_pct: 8.0`). Selected city and mode persist across ticks and resets.)*
+- **Behavior:** Updates `grid.weather` in Firebase RTDB, immediately recalculates current-step solar yield (`step_delta=0`), and logs one `GRID_GUARDIAN` `SWITCH_LOCATION` event.
+- **Response (`200 OK`):**
+  ```json
+  {
+    "status": "ok",
+    "city": "swabi",
+    "weather": {
+      "city": "swabi",
+      "city_label": "Swabi / Topi (KP)",
+      "irradiance_wm2": 685.0,
+      "cloud_cover_pct": 18.0,
+      "temperature_c": 19.4,
+      "next_hour_irradiance_wm2": 610.0,
+      "next_hour_cloud_cover_pct": 26.0,
+      "trend": "DROPPING",
+      "source": "open-meteo-live",
+      "fetched_at": "2026-12-04T06:00:00Z"
+    },
+    "house_a_solar_kw": 5.75
+  }
   ```
 
 ### `POST /api/sim/reset`

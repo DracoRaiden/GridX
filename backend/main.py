@@ -40,6 +40,8 @@ from schemas import (  # noqa: E402
     BillAuditResponse,
     FirebaseRootState,
     HealthResponse,
+    LocationRequest,
+    LocationResponse,
     ScenarioRequest,
     ScenarioResponse,
     SimResetRequest,
@@ -47,8 +49,10 @@ from schemas import (  # noqa: E402
     SimTickRequest,
     SimTickResponse,
     VoiceCommandResponse,
+    WeatherSnapshot,
     build_initial_firebase_state,
 )
+import weather_service  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -132,14 +136,82 @@ def health() -> HealthResponse:
         firebase_connected=firebase_manager.connected,
         llm_provider="groq",
         groq_configured=bool(os.getenv("GROQ_API_KEY")),
+        weather_provider="open-meteo",
         llm_metrics=llm_client.get_metrics(),
     )
+
+
+@app.get("/api/weather")
+def get_weather(city: Optional[str] = None) -> Dict[str, Any]:
+    target_city = city if city is not None else weather_service.get_default_city()
+    try:
+        return weather_service.get_city_forecast_summary(target_city)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/sim/location", response_model=LocationResponse)
+def sim_location(payload: LocationRequest) -> LocationResponse:
+    with state_lock:
+        current_state = firebase_manager.get_state()
+        step_index = int(current_state.get("grid", {}).get("step_index", 0))
+        use_live = True if payload.use_live_weather is None else bool(payload.use_live_weather)
+        step_weather = weather_service.get_step_weather(
+            payload.city, step_index, use_live_weather=use_live
+        )
+        current_state["grid"]["weather"] = weather_service.to_weather_snapshot(step_weather)
+
+        updated_state, log_events = orchestrator.run_tick(current_state, step_delta=0)
+        firebase_manager.update_state(updated_state)
+
+        weather_snap = updated_state["grid"]["weather"]
+        sim_time = str(updated_state["grid"]["sim_time"])
+        solar_kw = float(updated_state["houses"]["house_a"]["solar_kw"])
+
+        firebase_manager.append_log(
+            sim_time,
+            "GRID_GUARDIAN",
+            "SWITCH_LOCATION",
+            (
+                f"Switched microgrid weather location to {weather_snap['city_label']} "
+                f"({weather_snap['irradiance_wm2']:.0f} W/m², {weather_snap['cloud_cover_pct']:.0f}% clouds, "
+                f"{weather_snap['trend']}, solar {solar_kw:.2f} kW, source={weather_snap['source']})."
+            ),
+        )
+        for event in log_events:
+            firebase_manager.append_log(
+                event["time"],
+                event["agent"],
+                event["action"],
+                event["message"],
+            )
+
+        return LocationResponse(
+            status="ok",
+            city=str(weather_snap["city"]),
+            weather=WeatherSnapshot.model_validate(weather_snap),
+            house_a_solar_kw=solar_kw,
+        )
 
 
 @app.post("/api/sim/reset", response_model=SimResetResponse, response_model_by_alias=True)
 def sim_reset(_: SimResetRequest = Body(default_factory=SimResetRequest)) -> SimResetResponse:
     with state_lock:
-        initial_dict = build_initial_firebase_state().model_dump(by_alias=True)
+        current_state = firebase_manager.get_state()
+        current_weather = (current_state.get("grid") or {}).get("weather")
+        selected_city = (
+            str(current_weather.get("city"))
+            if isinstance(current_weather, dict) and current_weather.get("city")
+            else weather_service.get_default_city()
+        )
+        selected_live = (
+            str(current_weather.get("source")) != "clear-sky-demo"
+            if isinstance(current_weather, dict)
+            else True
+        )
+        initial_dict = build_initial_firebase_state(
+            city=selected_city, use_live_weather=selected_live
+        ).model_dump(by_alias=True)
         initial_dict["grid"]["active_scenario"] = "NONE"
         initial_dict["grid"]["kunda_alert"] = {
             "detected": False,

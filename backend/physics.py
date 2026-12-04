@@ -10,6 +10,7 @@ import copy
 from typing import Any, Dict, List, Optional, Tuple
 
 from generate_data import get_step_profile
+import weather_service
 
 # --- Exact Constants (Single Source) ---
 STEP_HOURS: float = 0.5
@@ -62,6 +63,49 @@ def apply_scenario_modifiers(profile: Dict[str, Any], active_scenario: str) -> T
         injected_leak_kw = 0.0
 
     return modified, injected_leak_kw
+
+
+def build_step_profile_with_weather(
+    state: Dict[str, Any],
+    step_index: int,
+    active_scenario: str,
+) -> Tuple[Dict[str, Any], float, Dict[str, Any]]:
+    """Load 30-min profile grounded in live Open-Meteo solar yield and apply scenario modifiers.
+
+    Returns (modified_profile, injected_leak_kw, weather_snapshot) without mutating cached weather.
+    """
+    grid_obj = state.get("grid") if isinstance(state, dict) else None
+    grid_weather = grid_obj.get("weather") if isinstance(grid_obj, dict) else None
+    active_city = (
+        str(grid_weather.get("city"))
+        if isinstance(grid_weather, dict) and grid_weather.get("city")
+        else weather_service.get_default_city()
+    )
+    use_live_weather = (
+        str(grid_weather.get("source")) != "clear-sky-demo"
+        if isinstance(grid_weather, dict)
+        else True
+    )
+
+    base_profile = get_step_profile(step_index)
+    step_weather = weather_service.get_step_weather(
+        active_city, step_index, use_live_weather=use_live_weather
+    )
+    base_profile["house_a_solar_kw"] = float(step_weather["solar_kw"])
+
+    profile, injected_leak_kw = apply_scenario_modifiers(base_profile, active_scenario)
+    weather_snapshot = weather_service.to_weather_snapshot(step_weather)
+
+    if (active_scenario or "NONE").strip().upper() == "CLOUD_DROP":
+        weather_snapshot["cloud_cover_pct"] = round(
+            min(100.0, max(85.0, float(weather_snapshot["cloud_cover_pct"]) + 50.0)),
+            1,
+        )
+        weather_snapshot["irradiance_wm2"] = round(float(weather_snapshot["irradiance_wm2"]) * 0.35, 1)
+        if weather_snapshot["irradiance_wm2"] > 0.0:
+            weather_snapshot["trend"] = "DROPPING"
+
+    return profile, injected_leak_kw, weather_snapshot
 
 
 def run_kirchhoff_check(
@@ -148,8 +192,9 @@ def step_microgrid_deterministic(
     new_step_index = (int(grid.get("step_index", 0)) + int(step_delta)) % 48
     active_scenario = str(grid.get("active_scenario", "NONE") or "NONE")
 
-    base_profile = get_step_profile(new_step_index)
-    profile, injected_leak_kw = apply_scenario_modifiers(base_profile, active_scenario)
+    profile, injected_leak_kw, weather_snapshot = build_step_profile_with_weather(
+        next_state, new_step_index, active_scenario
+    )
 
     sim_time = str(profile["sim_time"])
     wapda_tariff = float(profile["wapda_tariff_pkr"])
@@ -320,6 +365,7 @@ def step_microgrid_deterministic(
     grid["transformer_load_pct"] = t_load_pct
     grid["transformer_cap_pct"] = TRANSFORMER_CAP_PCT
     grid["status"] = grid_status
+    grid["weather"] = weather_snapshot
     grid["kunda_alert"] = {
         "detected": bool(kirchhoff["detected"]),
         "leak_kw": float(kirchhoff["leak_kw"]),

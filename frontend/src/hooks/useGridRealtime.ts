@@ -10,6 +10,7 @@ const baselineGrid: GridState = {
   p2p_clearing_pkr: 40, transformer_load_pct: 35, transformer_cap_pct: 80,
   status: "NORMAL", active_scenario: "NONE",
   kunda_alert: { detected: false, leak_kw: 0, isolated_node: null, explanation: "" },
+  weather: null,
 };
 
 const baselineHouses: HousesState = {
