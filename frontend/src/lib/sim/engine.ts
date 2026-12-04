@@ -88,6 +88,8 @@ export interface NodeStep {
   use: number;
   selfConsumed: number;
   donated: number;
+  charged: number;
+  discharged: number;
   batteryPct: number;
   online: boolean;
   sold: number;
@@ -240,9 +242,18 @@ export function simulateDay(profile: UserProfile, scenario: Scenario = DEFAULT_S
       const cap = n.batteryKwh;
       const minKwh = (cap * n.minBatteryPct) / 100;
       const rate = cap * 0.5 * ECON.STEP_HOURS; // 0.5C
+      let charged = 0;
+      let discharged = 0;
       if (cap > 0) {
-        if (net > 0) { const c = Math.min(net, cap - soc[n.id], rate); soc[n.id] += c; net -= c; }
-        else if (net < 0) { const d = Math.min(-net, Math.max(0, soc[n.id] - minKwh), rate); soc[n.id] -= d; net += d; }
+        if (net > 0) {
+          charged = Math.min(net, cap - soc[n.id], rate);
+          soc[n.id] += charged;
+          net -= charged;
+        } else if (net < 0) {
+          discharged = Math.min(-net, Math.max(0, soc[n.id] - minKwh), rate);
+          soc[n.id] -= discharged;
+          net += discharged;
+        }
       }
       let donated = 0;
       if (n.isUser && online && hour >= 13 && hour < 16 && net > 0 && remainingDonationKwh > 0) {
@@ -255,9 +266,14 @@ export function simulateDay(profile: UserProfile, scenario: Scenario = DEFAULT_S
         let needTonight = 0;
         for (let k = i + 1; k < ECON.STEPS; k++) needTonight += Math.max(0, useAt(n, k) - genAt(n, k));
         const spare = soc[n.id] - minKwh - needTonight * 0.9;
-        if (spare > 0.05) { const s = Math.min(spare, rate); soc[n.id] -= s; net += s; }
+        if (spare > 0.05) {
+          const s = Math.min(spare, rate);
+          soc[n.id] -= s;
+          net += s;
+          discharged += s;
+        }
       }
-      ns[n.id] = { gen: r2(gen), use: r2(use), selfConsumed: r2(selfConsumed), donated: r2(donated), batteryPct: cap > 0 ? Math.round((soc[n.id] / cap) * 100) : 0, online, sold: 0, bought: 0, exported: 0, imported: 0 };
+      ns[n.id] = { gen: r2(gen), use: r2(use), selfConsumed: r2(selfConsumed), donated: r2(donated), charged: r2(charged), discharged: r2(discharged), batteryPct: cap > 0 ? Math.round((soc[n.id] / cap) * 100) : 0, online, sold: 0, bought: 0, exported: 0, imported: 0 };
       if (net > 0) {
         surplus[n.id] = net;
         marketSurplus[n.id] = n.isUser ? Math.min(net, remainingP2pExportKwh) : net;

@@ -3,8 +3,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
+  ArrowDownLeft,
   ArrowLeftRight,
+  ArrowUpRight,
   BatteryCharging,
+  BatteryLow,
   CheckCircle2,
   Cloud,
   FileUp,
@@ -227,13 +230,13 @@ function NeighborhoodMap({
         <span className="rounded-full border border-amber-500/25 bg-amber-500/10 px-2.5 py-1 text-[8px] font-bold text-amber-600">SIMULATED PEERS • NO LIVE TRADES</span>
       </div>
       <div className="grid gap-4 p-3 sm:p-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(220px,.5fr)]">
-        <div className="relative min-h-[390px] overflow-hidden rounded-2xl border border-white/10 bg-[#111315] sm:min-h-[470px]">
+        <div className="relative min-h-[440px] overflow-hidden rounded-2xl border border-white/10 bg-[#111315] sm:min-h-[470px]">
           <svg viewBox="0 0 1000 500" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
             {MAP_SPOKES.map(([x1, y1, x2, y2], index) => (
               <line key={index} x1={x1} y1={y1} x2={x2} y2={y2} stroke="#059669" strokeWidth="5" strokeDasharray="12 16" opacity=".65" />
             ))}
           </svg>
-          <div className="relative grid min-h-[390px] grid-cols-3 grid-rows-3 gap-1.5 p-2 sm:min-h-[470px] sm:gap-3 sm:p-4">
+          <div className="relative grid min-h-[440px] grid-cols-3 grid-rows-3 gap-1.5 p-2 sm:min-h-[470px] sm:gap-3 sm:p-4">
             {day.nodes.map(node => {
               const position = MAP_POSITIONS[node.id];
               if (!position) return null;
@@ -259,7 +262,7 @@ function NeighborhoodMap({
               </div>
             </div>
           </div>
-          <div className="absolute bottom-2 left-2 flex flex-wrap gap-2 rounded-lg border border-white/10 bg-slate-950/90 px-2.5 py-1.5 text-[8px] text-slate-300 sm:bottom-3 sm:left-3">
+          <div className="mt-2 flex flex-wrap gap-2 rounded-lg border border-white/10 bg-slate-950/90 px-2.5 py-1.5 text-[8px] text-slate-300">
             <span className="text-emerald-300">● ONLINE</span>
             <span className="text-cyan-300">● PEER AGENT</span>
             <span className="text-orange-300">● YOUR HOUSE</span>
@@ -503,6 +506,65 @@ export default function TryItYourselfPage({
   };
 
   const currentStep = displayedDay.steps[Math.min(cursor, LAST_STEP)];
+  const currentUserStep = currentStep.nodes[USER_ID];
+  const metricsToCursor = useMemo(() => {
+    const totals = { yieldKwh: 0, consumptionKwh: 0, chargeKwh: 0, dischargeKwh: 0, importKwh: 0, exportKwh: 0 };
+    for (const step of displayedDay.steps.slice(0, cursor + 1)) {
+      const node = step.nodes[USER_ID];
+      if (!node) continue;
+      totals.yieldKwh += node.gen;
+      totals.consumptionKwh += node.use;
+      totals.chargeKwh += node.charged;
+      totals.dischargeKwh += node.discharged;
+      totals.importKwh += node.imported + node.bought;
+      totals.exportKwh += node.exported + node.sold;
+    }
+    return totals;
+  }, [displayedDay, cursor]);
+  const simulationMetricCards = [
+    {
+      label: "Daily Yield",
+      value: `${metricsToCursor.yieldKwh.toFixed(2)} kWh`,
+      sub: `Live PV ${(currentUserStep.gen / ECON.STEP_HOURS).toFixed(2)} kW`,
+      icon: Sun,
+      accent: "border-amber-500/30 bg-amber-500/10 text-amber-400",
+    },
+    {
+      label: "Consumption",
+      value: `${metricsToCursor.consumptionKwh.toFixed(2)} kWh`,
+      sub: `Home load ${(currentUserStep.use / ECON.STEP_HOURS).toFixed(2)} kW`,
+      icon: Zap,
+      accent: "border-cyan-500/30 bg-cyan-500/10 text-cyan-400",
+    },
+    {
+      label: "Charge",
+      value: `${metricsToCursor.chargeKwh.toFixed(2)} kWh`,
+      sub: `Battery ${currentUserStep.batteryPct}% • +${(currentUserStep.charged / ECON.STEP_HOURS).toFixed(2)} kW`,
+      icon: BatteryCharging,
+      accent: "border-emerald-500/30 bg-emerald-500/10 text-emerald-400",
+    },
+    {
+      label: "Discharge",
+      value: `${metricsToCursor.dischargeKwh.toFixed(2)} kWh`,
+      sub: `Out ${(currentUserStep.discharged / ECON.STEP_HOURS).toFixed(2)} kW • SOC ${currentUserStep.batteryPct}%`,
+      icon: BatteryLow,
+      accent: "border-violet-500/30 bg-violet-500/10 text-violet-400",
+    },
+    {
+      label: "Import",
+      value: `${metricsToCursor.importKwh.toFixed(2)} kWh`,
+      sub: `Grid / P2P in ${((currentUserStep.imported + currentUserStep.bought) / ECON.STEP_HOURS).toFixed(2)} kW`,
+      icon: ArrowDownLeft,
+      accent: "border-rose-500/30 bg-rose-500/10 text-rose-400",
+    },
+    {
+      label: "Export",
+      value: `${metricsToCursor.exportKwh.toFixed(2)} kWh`,
+      sub: `P2P / Grid out ${((currentUserStep.exported + currentUserStep.sold) / ECON.STEP_HOURS).toFixed(2)} kW`,
+      icon: ArrowUpRight,
+      accent: "border-teal-500/30 bg-teal-500/10 text-teal-400",
+    },
+  ];
   const totalPeriodValue = tradeValues?.periods.reduce((sum, period) => sum + period.savingsPkr, 0) ?? 0;
   const maximumPeriodValue = Math.max(1, ...(tradeValues?.periods.map(period => Math.abs(period.savingsPkr)) ?? []));
   const tradeRows = selectedWindow
@@ -621,7 +683,7 @@ export default function TryItYourselfPage({
                   style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
                 />
               </label>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                 <NumberField label="Solar system size" value={profile.systemKw} unit="kW" max={FIELD_MAX.systemKw} onChange={value => updateProfileNumber("systemKw", value)} />
                 <NumberField label="Expected daily solar yield" value={profile.dailyProductionKwh} unit="kWh/day" max={FIELD_MAX.dailyProductionKwh} onChange={value => updateProfileNumber("dailyProductionKwh", value)} />
                 <NumberField label="Daily household consumption" value={profile.dailyConsumptionKwh} unit="kWh/day" max={FIELD_MAX.dailyConsumptionKwh} onChange={value => updateProfileNumber("dailyConsumptionKwh", value)} />
@@ -699,6 +761,18 @@ export default function TryItYourselfPage({
             </div>
             {hasRun && (
               <div className="space-y-4 p-4 sm:p-5">
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 xl:grid-cols-6" aria-label="Simulation energy metrics">
+                  {simulationMetricCards.map(({ label, value, sub, icon: Icon, accent }) => (
+                    <article key={label} className={`rounded-xl border p-3.5 ${accent}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider">{label}</span>
+                        <Icon className="h-4 w-4 shrink-0" />
+                      </div>
+                      <p className="mt-2 font-mono text-lg font-black text-[var(--solis-text)]">{value}</p>
+                      <p className="mt-1 text-[10px] solis-muted">{sub}</p>
+                    </article>
+                  ))}
+                </div>
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <div>
                     <p className="text-[9px] font-bold uppercase tracking-wider solis-muted">Simulated local time</p>
