@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { History } from "lucide-react";
-import type { AgentLog } from "@/types/grid";
+import type { AgentLog, AgentToolCallReceipt } from "@/types/grid";
 
 type Filter = "ALL" | "GRID_GUARDIAN" | "PROSUMER" | "CONSUMER";
 
@@ -84,6 +84,12 @@ export default function AgentReasoningTerminal({
                   : log.agent === "VOICE_AGENT" || log.agent === "BILL_AUDITOR"
                     ? "bg-amber-500/10 text-amber-500"
                     : "bg-violet-500/10 text-violet-500";
+            const rawToolCalls = log.receipt?.tool_calls;
+            const toolCalls: AgentToolCallReceipt[] = Array.isArray(rawToolCalls)
+              ? rawToolCalls
+              : rawToolCalls && typeof rawToolCalls === "object"
+                ? (Object.values(rawToolCalls) as AgentToolCallReceipt[])
+                : [];
             return (
               <div
                 key={log.id ?? `${log.time}-${log.action}-${i}`}
@@ -103,7 +109,7 @@ export default function AgentReasoningTerminal({
                 {log.receipt && (
                   <details className="mt-2 rounded-lg border px-3 py-2 text-[9px]" style={{ borderColor: "var(--solis-border)" }}>
                     <summary className="cursor-pointer font-bold text-cyan-500">
-                      Tool-call receipt • {log.receipt.tool_calls.length} tool call{log.receipt.tool_calls.length === 1 ? "" : "s"} • {log.receipt.status}
+                      Tool-call receipt • {toolCalls.length} tool call{toolCalls.length === 1 ? "" : "s"} • {log.receipt.status}
                     </summary>
                     <div className="mt-2 space-y-2 leading-4">
                       <p><b>Agent:</b> {log.receipt.agent} · <b>At:</b> {log.receipt.timestamp}</p>
@@ -111,19 +117,19 @@ export default function AgentReasoningTerminal({
                       <div className="grid gap-2 sm:grid-cols-2">
                         <div>
                           <p className="font-bold text-slate-400">Inputs</p>
-                          <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-black/10 p-2">{JSON.stringify(log.receipt.inputs, null, 2)}</pre>
+                          <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-black/10 p-2">{JSON.stringify(log.receipt.inputs ?? {}, null, 2)}</pre>
                         </div>
                         <div>
                           <p className="font-bold text-slate-400">Outputs</p>
-                          <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-black/10 p-2">{JSON.stringify(log.receipt.outputs, null, 2)}</pre>
+                          <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-black/10 p-2">{JSON.stringify(log.receipt.outputs ?? {}, null, 2)}</pre>
                         </div>
                       </div>
-                      {log.receipt.tool_calls.map((call, callIndex) => (
+                      {toolCalls.map((call, callIndex) => (
                         <details key={`${call.tool_name}-${callIndex}`} className="rounded border p-2" style={{ borderColor: "var(--solis-border)" }}>
                           <summary className="cursor-pointer font-semibold">{call.tool_name} · {call.status}</summary>
                           <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                            <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(call.inputs, null, 2)}</pre>
-                            <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(call.outputs, null, 2)}</pre>
+                            <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(call.inputs ?? {}, null, 2)}</pre>
+                            <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(call.outputs ?? {}, null, 2)}</pre>
                           </div>
                         </details>
                       ))}
