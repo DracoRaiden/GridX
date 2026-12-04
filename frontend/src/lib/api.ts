@@ -160,6 +160,25 @@ export function getAudioFilename(blob: Blob): string {
   }
 }
 
+export interface TtsResponse {
+  audio_base64: string | null;
+  audio_mime_type: string | null;
+  tts_provider: string | null;
+}
+
+export function synthesizeSpeech(
+  text: string,
+  lang: "ur" | "en" = "en",
+  signal?: AbortSignal
+): Promise<TtsResponse> {
+  return requestJson<TtsResponse>("/api/tts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, lang }),
+    signal,
+  });
+}
+
 export function sendVoiceCommand(
   params: {
     audio?: Blob | File;

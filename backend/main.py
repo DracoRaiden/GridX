@@ -54,6 +54,7 @@ from schemas import (  # noqa: E402
     WeatherSnapshot,
     build_initial_firebase_state,
 )
+import tts_service  # noqa: E402
 import weather_service  # noqa: E402
 from solar_weather import get_current_weather  # noqa: E402
 
@@ -362,6 +363,18 @@ async def agent_bill_scan(
         return BillAuditResponse.model_validate(result)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/tts")
+async def synthesize_tts(
+    payload: Dict[str, Any] = Body(...),
+) -> Dict[str, Optional[str]]:
+    raw_text = str(payload.get("text", "")).strip()
+    if not raw_text:
+        raise HTTPException(status_code=400, detail="Provide non-empty 'text' for TTS synthesis.")
+    raw_lang = str(payload.get("lang", "en")).strip().lower()
+    lang = "ur" if raw_lang.startswith("ur") else "en"
+    return await run_in_threadpool(tts_service.synthesize_speech, raw_text, lang)
 
 
 @app.post("/api/agent/voice-command", response_model=VoiceCommandResponse)

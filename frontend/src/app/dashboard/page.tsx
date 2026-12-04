@@ -1,7 +1,29 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Activity, BatteryCharging, Bot, CheckCircle2, Coins, FileSearch, Gauge, House, Landmark, Mic, Play, ScanLine, Sparkles, Sun, TrendingUp, X, Zap } from "lucide-react";
+import {
+  Activity,
+  ArrowDownLeft,
+  ArrowUpRight,
+  BatteryCharging,
+  BatteryLow,
+  Bot,
+  CheckCircle2,
+  Coins,
+  Cpu,
+  FileSearch,
+  Gauge,
+  House,
+  Landmark,
+  Mic,
+  Play,
+  ScanLine,
+  Sparkles,
+  Sun,
+  TrendingUp,
+  X,
+  Zap,
+} from "lucide-react";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import { clearSyncedBill, useSyncedBill } from "@/lib/billSync";
 import { WEATHER_LOCATIONS, type BillAuditResponse, type WeatherLocation } from "@/types/grid";
@@ -55,7 +77,7 @@ export default function DashboardPage() {
   const realtime = useGridRealtime();
   const syncedBill = useSyncedBill();
   const [view, setView] = useState<DashboardView>("overview");
-  const [zoomLevel, setZoomLevel] = useState<ZoomLevel>("house");
+  const [zoomLevel, setZoomLevel] = useState<ZoomLevel>("neighborhood");
   const [selectedNodeId, setSelectedNodeId] = useState("house_a");
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [roleLabel, setRoleLabel] = useState("Sector C Admin");
@@ -112,12 +134,12 @@ export default function DashboardPage() {
   const inspectNode = (nodeId: string) => {
     setSelectedNodeId(nodeId);
     setZoomLevel("house");
-    setView("overview");
-    window.history.replaceState(null, "", `/dashboard?view=house&node=${encodeURIComponent(nodeId)}`);
+    setView("nodes");
+    window.history.replaceState(null, "", `/dashboard?view=nodes&node=${encodeURIComponent(nodeId)}`);
   };
   const selectNeighborhoodNode = (nodeId: string) => {
     setSelectedNodeId(nodeId);
-    window.history.replaceState(null, "", `/dashboard?view=house&node=${encodeURIComponent(nodeId)}`);
+    window.history.replaceState(null, "", `/dashboard?view=nodes&node=${encodeURIComponent(nodeId)}`);
   };
   const goToView = (nextView: DashboardView) => {
     setView(nextView);
@@ -128,13 +150,68 @@ export default function DashboardPage() {
       ? "house_b"
       : "house_a";
     setSelectedNodeId(targetNode);
-    setZoomLevel("house");
     setView("overview");
     setBillOpen(false);
   }, []);
   const nodes = getSocietyNodes(realtime.houses, realtime.grid);
   const isResident = roleLabel.toLowerCase().includes("owner");
-  const dashboardTitle = isResident && view === "overview" ? "My Home Energy" : viewTitles[view];
+  const dashboardTitle = viewTitles[view];
+
+  // Single-residential-user house & last synced device telemetry (House 14-A by default, or synced consumer home)
+  const residentNodeId =
+    syncedBill?.audit.target_house === "house_b" ||
+    (syncedBill?.audit.role === "CONSUMER" && (syncedBill.audit.exported_solar_kwh ?? 0) <= 0)
+      ? "house_b"
+      : "house_a";
+  const residentIsHouseA = residentNodeId === "house_a";
+  const residentHouse = residentIsHouseA ? realtime.houses.house_a : realtime.houses.house_b;
+  const elapsedDayHours = Math.max(0.5, (realtime.grid.step_index + 1) * 0.5);
+  const liveSolarKw = residentHouse.solar_kw;
+  const liveLoadKw = residentHouse.load_kw;
+  const liveBatteryPct = residentHouse.battery_pct;
+  const liveMinGuardrail = residentIsHouseA ? realtime.houses.house_a.min_battery_guardrail : 20;
+  const liveChargeKw =
+    liveSolarKw > liveLoadKw && liveBatteryPct < 98 ? Math.max(0, liveSolarKw - liveLoadKw) : 0;
+  const liveDischargeKw =
+    liveLoadKw > liveSolarKw && liveBatteryPct > liveMinGuardrail
+      ? Math.min(liveLoadKw - liveSolarKw, 1.2)
+      : 0;
+  const liveExportKw = Math.max(0, liveSolarKw - liveLoadKw - liveChargeKw);
+  const liveImportKw = Math.max(0, liveLoadKw - liveSolarKw - liveDischargeKw);
+
+  const syncedDailyYieldKwh = Number(
+    (
+      Math.max(
+        liveSolarKw * Math.min(6.0, elapsedDayHours * 0.6),
+        residentIsHouseA ? realtime.societyMetrics.total_kwh_traded + liveSolarKw * 0.5 : 0
+      )
+    ).toFixed(2)
+  );
+  const syncedConsumptionKwh = Number(
+    Math.max(liveLoadKw * Math.min(12.0, elapsedDayHours * 0.65), liveLoadKw * 0.5).toFixed(2)
+  );
+  const syncedChargeKwh = Number(
+    Math.max(liveChargeKw * 0.5, residentIsHouseA ? Math.max(0, (liveBatteryPct - 35) * 0.12) : 0).toFixed(2)
+  );
+  const syncedDischargeKwh = Number(
+    Math.max(liveDischargeKw * 0.5, residentIsHouseA ? Math.max(0, (65 - liveBatteryPct) * 0.08) : liveLoadKw * 0.25).toFixed(2)
+  );
+  const syncedExportKwh = Number(
+    (
+      residentIsHouseA
+        ? Math.max(realtime.societyMetrics.total_kwh_traded, liveExportKw * 0.5)
+        : liveExportKw * 0.5
+    ).toFixed(2)
+  );
+  const syncedImportKwh = Number(
+    Math.max(
+      liveImportKw * Math.min(8.0, elapsedDayHours * 0.5),
+      !residentIsHouseA ? realtime.societyMetrics.total_kwh_traded : 0
+    ).toFixed(2)
+  );
+  const lastSyncDisplay = realtime.lastUpdatedAt
+    ? new Date(realtime.lastUpdatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    : realtime.grid.sim_time;
 
   const syncedBillBanner = syncedBill ? (() => {
     const audit = syncedBill.audit;
@@ -261,42 +338,225 @@ export default function DashboardPage() {
           onBillSynced={handleBillSynced}
         />
         <main className="mx-auto max-w-[1720px] space-y-4 p-4 lg:p-5">
-          {view === "overview" && isResident && <>
-            {syncedBillBanner}
-            <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              {[{ label: "Solar generation", value: `${realtime.houses.house_a.solar_kw.toFixed(1)} kW`, icon: Zap, color: "text-amber-500" }, { label: "Home demand", value: `${realtime.houses.house_a.load_kw.toFixed(1)} kW`, icon: House, color: "text-cyan-500" }, { label: "Battery level", value: `${realtime.houses.house_a.battery_pct.toFixed(0)}%`, icon: Activity, color: "text-emerald-500" }, { label: "House wallet", value: `Rs. ${realtime.houses.house_a.wallet_pkr.toFixed(0)}`, icon: Landmark, color: "text-orange-500" }].map(({ label, value, icon: Icon, color }) => <article key={label} className="solis-card p-4"><div className="flex items-center justify-between"><span className="text-[10px] solis-muted">{label}</span><Icon className={`h-4 w-4 ${color}`} /></div><p className="mt-2 font-mono text-2xl font-bold">{value}</p><p className="mt-1 text-[9px] solis-muted">House 14-A • {realtime.firebaseConnected ? "Live reading" : "Last available reading"}</p></article>)}
-            </section>
-            <div className="grid items-start gap-4 xl:grid-cols-12">
-              <div className="space-y-3 xl:col-span-7">
-                <HouseMicrogridStage grid={realtime.grid} houses={realtime.houses} trade={realtime.activeTrade} selectedNodeId="house_a" zoomLevel="house" firebaseConnected={realtime.firebaseConnected} onSelectNode={selectNeighborhoodNode} onZoomLevelChange={() => undefined} />
-                <HouseDailyBreakdown grid={realtime.grid} houses={realtime.houses} trade={realtime.activeTrade} selectedNodeId="house_a" firebaseConnected={realtime.firebaseConnected} />
-              </div>
-              <div className="space-y-3 xl:col-span-5">
-                <section className="solis-card p-4"><h2 className="text-sm font-bold">Your energy controls</h2><p className="mt-2 text-[10px] leading-5 solis-muted">Try the separate day simulation with your own daily production and usage, or open the bill audit to review a bill and energy guardrails.</p><div className="mt-3 flex flex-wrap gap-2"><button type="button" onClick={() => goToView("simulator")} className="flex cursor-pointer items-center gap-2 rounded-lg bg-orange-500 px-3 py-2 text-[10px] font-bold text-white hover:bg-orange-400"><Play className="h-3.5 w-3.5" />Run day demo</button><button type="button" onClick={() => setBillOpen(true)} className="cursor-pointer rounded-lg border px-3 py-2 text-[10px] font-semibold transition hover:border-cyan-500/40 hover:text-cyan-400" style={{ borderColor: "var(--solis-border)" }}>Scan a bill</button></div></section>
-                <button type="button" onClick={() => goToView("assistant")} className="solis-card flex w-full cursor-pointer items-center gap-3 p-4 text-left transition hover:border-emerald-500/40"><span className="grid h-9 w-9 place-items-center rounded-lg bg-emerald-500/10 text-emerald-500"><Mic className="h-4 w-4" /></span><span><b className="block text-xs">Talk to Assistant</b><span className="mt-1 block text-[10px] solis-muted">Live Urdu &amp; English voice call to manage household guardrails.</span></span></button>
-              </div>
-            </div>
-          </>}
+          {/* DASHBOARD: Strictly for a single residential user (House -> Device Stats -> Synced Bill at bottom) */}
+          {view === "overview" && (
+            <div className="space-y-4">
+              {/* 1. User's House at the Top */}
+              <HouseMicrogridStage
+                grid={realtime.grid}
+                houses={realtime.houses}
+                trade={realtime.activeTrade}
+                selectedNodeId={residentNodeId}
+                zoomLevel="house"
+                firebaseConnected={realtime.firebaseConnected}
+                onSelectNode={() => undefined}
+                onZoomLevelChange={() => undefined}
+                hideZoomToggle
+              />
 
-          {view === "overview" && !isResident && <>
-            {syncedBillBanner}
-            <SocietyOverviewCards grid={realtime.grid} houses={realtime.houses} metrics={realtime.societyMetrics} />
-            <div className="grid items-start gap-4 xl:grid-cols-12">
-              <div className="xl:col-span-7">
-                <HouseMicrogridStage grid={realtime.grid} houses={realtime.houses} trade={realtime.activeTrade} selectedNodeId={selectedNodeId} zoomLevel={zoomLevel} firebaseConnected={realtime.firebaseConnected} onSelectNode={selectNeighborhoodNode} onZoomLevelChange={setZoomLevel} />
-              </div>
-              <div className="xl:col-span-5">
-                <HouseDailyBreakdown grid={realtime.grid} houses={realtime.houses} trade={realtime.activeTrade} selectedNodeId={selectedNodeId} firebaseConnected={realtime.firebaseConnected} />
-              </div>
-            </div>
-          </>}
+              {/* 2. Current Stats & Last Synced Device Data Under the House */}
+              <section className="solis-card p-4 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3" style={{ borderColor: "var(--solis-border)" }}>
+                  <div className="flex items-center gap-2.5">
+                    <span className="grid h-9 w-9 place-items-center rounded-xl bg-cyan-500/15 text-cyan-400">
+                      <Cpu className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <h2 className="text-sm font-bold">Current Device Stats • {residentHouse.name}</h2>
+                      <p className="text-[10px] solis-muted">
+                        Last synced data from smart inverter &amp; meter • {realtime.firebaseConnected ? `Live sync (${lastSyncDisplay})` : `Last synced at ${lastSyncDisplay}`}
+                      </p>
+                    </div>
+                  </div>
+                  <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[10px] font-bold ${realtime.firebaseConnected ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-400" : "border-amber-500/35 bg-amber-500/10 text-amber-400"}`}>
+                    <span className={`h-1.5 w-1.5 rounded-full ${realtime.firebaseConnected ? "bg-emerald-400" : "bg-amber-400"}`} />
+                    {realtime.firebaseConnected ? "DEVICE ONLINE • LIVE" : "LAST SYNCED READING"}
+                  </span>
+                </div>
 
-          {view === "nodes" && <>
-            <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              {[{ label: "Prosumers", count: nodes.filter(node => node.kind === "prosumer").length, icon: Zap, color: "text-orange-500" }, { label: "Consumers", count: nodes.filter(node => node.kind === "consumer").length, icon: House, color: "text-cyan-500" }, { label: "Transformers", count: 1, icon: Gauge, color: "text-amber-500" }, { label: "Smart Nodes", count: nodes.length, icon: Activity, color: "text-emerald-500" }].map(({ label, count, icon: Icon, color }) => <article key={label} className="solis-card p-4"><div className="flex items-center justify-between"><span className="text-[10px] solis-muted">{label}</span><Icon className={`h-4 w-4 ${color}`} /></div><p className="mt-2 font-mono text-2xl font-bold">{count}</p><p className="text-[9px] solis-muted">Sector C private society</p></article>)}
-            </section>
-            <SocietyNodeTable grid={realtime.grid} houses={realtime.houses} firebaseConnected={realtime.firebaseConnected} onInspect={inspectNode} />
-          </>}
+                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+                  {[
+                    {
+                      label: "Daily Yield",
+                      value: `${syncedDailyYieldKwh.toFixed(2)} kWh`,
+                      sub: `Live PV ${liveSolarKw.toFixed(2)} kW`,
+                      icon: Sun,
+                      accent: "border-amber-500/30 bg-amber-500/10 text-amber-400",
+                    },
+                    {
+                      label: "Consumption",
+                      value: `${syncedConsumptionKwh.toFixed(2)} kWh`,
+                      sub: `Home load ${liveLoadKw.toFixed(2)} kW`,
+                      icon: Zap,
+                      accent: "border-cyan-500/30 bg-cyan-500/10 text-cyan-400",
+                    },
+                    {
+                      label: "Charge",
+                      value: `${syncedChargeKwh.toFixed(2)} kWh`,
+                      sub: `Battery ${liveBatteryPct.toFixed(0)}% • +${liveChargeKw.toFixed(2)} kW`,
+                      icon: BatteryCharging,
+                      accent: "border-emerald-500/30 bg-emerald-500/10 text-emerald-400",
+                    },
+                    {
+                      label: "Discharge",
+                      value: `${syncedDischargeKwh.toFixed(2)} kWh`,
+                      sub: `Out ${liveDischargeKw.toFixed(2)} kW • Min ${liveMinGuardrail.toFixed(0)}%`,
+                      icon: BatteryLow,
+                      accent: "border-violet-500/30 bg-violet-500/10 text-violet-400",
+                    },
+                    {
+                      label: "Import",
+                      value: `${syncedImportKwh.toFixed(2)} kWh`,
+                      sub: `Grid / P2P in ${liveImportKw.toFixed(2)} kW`,
+                      icon: ArrowDownLeft,
+                      accent: "border-rose-500/30 bg-rose-500/10 text-rose-400",
+                    },
+                    {
+                      label: "Export",
+                      value: `${syncedExportKwh.toFixed(2)} kWh`,
+                      sub: `P2P / Grid out ${liveExportKw.toFixed(2)} kW`,
+                      icon: ArrowUpRight,
+                      accent: "border-teal-500/30 bg-teal-500/10 text-teal-400",
+                    },
+                  ].map(({ label, value, sub, icon: Icon, accent }) => (
+                    <article key={label} className={`rounded-xl border p-3.5 ${accent}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider">{label}</span>
+                        <Icon className="h-4 w-4 shrink-0" />
+                      </div>
+                      <p className="mt-2 font-mono text-lg font-black text-[var(--solis-text)]">{value}</p>
+                      <p className="mt-1 text-[10px] solis-muted">{sub}</p>
+                    </article>
+                  ))}
+                </div>
+              </section>
+
+              {/* Personal Daily Profile & Quick Controls */}
+              <div className="grid items-start gap-4 xl:grid-cols-12">
+                <div className="xl:col-span-8">
+                  <HouseDailyBreakdown
+                    grid={realtime.grid}
+                    houses={realtime.houses}
+                    trade={realtime.activeTrade}
+                    selectedNodeId={residentNodeId}
+                    firebaseConnected={realtime.firebaseConnected}
+                  />
+                </div>
+                <div className="space-y-3 xl:col-span-4">
+                  <section className="solis-card p-4">
+                    <h3 className="text-sm font-bold">Your Home Quick Actions</h3>
+                    <p className="mt-1.5 text-[10px] leading-5 solis-muted">
+                      Test a 24-hour energy day with your own solar profile, audit your electricity bill, or talk live with the Urdu/English assistant.
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => goToView("simulator")}
+                        className="flex cursor-pointer items-center gap-2 rounded-lg bg-orange-500 px-3 py-2 text-[10px] font-bold text-white transition hover:bg-orange-400"
+                      >
+                        <Play className="h-3.5 w-3.5" />Try it Yourself
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBillOpen(true)}
+                        className="cursor-pointer rounded-lg border px-3 py-2 text-[10px] font-semibold transition hover:border-cyan-500/40 hover:text-cyan-400"
+                        style={{ borderColor: "var(--solis-border)" }}
+                      >
+                        Scan a Bill
+                      </button>
+                    </div>
+                  </section>
+
+                  <button
+                    type="button"
+                    onClick={() => goToView("assistant")}
+                    className="solis-card flex w-full cursor-pointer items-center gap-3 p-4 text-left transition hover:border-emerald-500/40"
+                  >
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-emerald-500/10 text-emerald-500">
+                      <Mic className="h-4 w-4" />
+                    </span>
+                    <span>
+                      <b className="block text-xs">Talk to Assistant</b>
+                      <span className="mt-1 block text-[10px] solis-muted">
+                        Live Urdu &amp; English voice call to manage household guardrails.
+                      </span>
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 3. Synced Bill Moved to the Bottom of the Dashboard */}
+              {syncedBillBanner || (
+                <section
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed p-4"
+                  style={{ borderColor: "var(--solis-border)", background: "var(--solis-panel)" }}
+                >
+                  <div className="flex items-center gap-3">
+                    <span className="grid h-10 w-10 place-items-center rounded-xl bg-orange-500/10 text-orange-500">
+                      <ScanLine className="h-5 w-5" />
+                    </span>
+                    <div>
+                      <p className="text-xs font-bold">No Electricity Bill Synced Yet</p>
+                      <p className="mt-0.5 text-[10px] solis-muted">
+                        Scan your PESCO or LESCO bill and click Sync Bill to Dashboard to display your full monthly tariff and savings breakdown here.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBillOpen(true)}
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-orange-500 px-4 py-2 text-xs font-bold text-white transition hover:bg-orange-400"
+                  >
+                    <ScanLine className="h-3.5 w-3.5" />Scan &amp; Sync Bill
+                  </button>
+                </section>
+              )}
+            </div>
+          )}
+
+          {/* CONTROL CENTER: Society-wide widgets & Sector C neighborhood map for Society Admins */}
+          {view === "nodes" && (
+            <div className="space-y-4">
+              <SocietyOverviewCards
+                grid={realtime.grid}
+                houses={realtime.houses}
+                metrics={realtime.societyMetrics}
+              />
+              <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                {[
+                  { label: "Prosumers", count: nodes.filter(node => node.kind === "prosumer").length, icon: Zap, color: "text-orange-500" },
+                  { label: "Consumers", count: nodes.filter(node => node.kind === "consumer").length, icon: House, color: "text-cyan-500" },
+                  { label: "Transformers", count: 1, icon: Gauge, color: "text-amber-500" },
+                  { label: "Smart Nodes", count: nodes.length, icon: Activity, color: "text-emerald-500" },
+                ].map(({ label, count, icon: Icon, color }) => (
+                  <article key={label} className="solis-card p-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] solis-muted">{label}</span>
+                      <Icon className={`h-4 w-4 ${color}`} />
+                    </div>
+                    <p className="mt-2 font-mono text-2xl font-bold">{count}</p>
+                    <p className="text-[9px] solis-muted">Sector C private society</p>
+                  </article>
+                ))}
+              </section>
+              <HouseMicrogridStage
+                grid={realtime.grid}
+                houses={realtime.houses}
+                trade={realtime.activeTrade}
+                selectedNodeId={selectedNodeId}
+                zoomLevel={zoomLevel}
+                firebaseConnected={realtime.firebaseConnected}
+                onSelectNode={selectNeighborhoodNode}
+                onZoomLevelChange={setZoomLevel}
+              />
+              <SocietyNodeTable
+                grid={realtime.grid}
+                houses={realtime.houses}
+                firebaseConnected={realtime.firebaseConnected}
+                onInspect={inspectNode}
+              />
+            </div>
+          )}
 
           {/* Keep Try it Yourself mounted across tabs so the day demo runs asynchronously without resetting */}
           <div className={view === "simulator" ? "block" : "hidden"} aria-hidden={view !== "simulator"}>
