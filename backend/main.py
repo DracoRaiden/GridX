@@ -146,6 +146,17 @@ def health() -> HealthResponse:
     )
 
 
+@app.get("/api/state")
+def get_live_state() -> Dict[str, Any]:
+    with state_lock:
+        state = firebase_manager.get_state()
+        return {
+            "status": "ok",
+            "firebase_connected": firebase_manager.connected,
+            "state": state,
+        }
+
+
 @app.get("/api/weather")
 def get_weather(
     city: Optional[str] = None,

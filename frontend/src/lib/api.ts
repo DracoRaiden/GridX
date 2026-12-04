@@ -1,6 +1,7 @@
 import type {
   BillAuditResponse,
   CityId,
+  FirebaseRootState,
   HealthResponse,
   LocationResponse,
   ScenarioResponse,
@@ -62,6 +63,16 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function checkHealth(): Promise<HealthResponse> {
   return requestJson<HealthResponse>("/health", { method: "GET" });
+}
+
+export interface LiveStateResponse {
+  status: string;
+  firebase_connected: boolean;
+  state: FirebaseRootState;
+}
+
+export function fetchLiveState(): Promise<LiveStateResponse> {
+  return requestJson<LiveStateResponse>("/api/state", { method: "GET" });
 }
 
 export function getCurrentWeather(location: WeatherLocation): Promise<WeatherResponse> {

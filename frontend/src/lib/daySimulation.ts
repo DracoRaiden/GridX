@@ -6,6 +6,9 @@ export interface DaySimulationInputs {
   systemKw: number;
   dailyProductionKwh: number;
   dailyConsumptionKwh: number;
+  minBatteryGuardrailPct?: number;
+  maxBuyPricePkr?: number;
+  masjidDonationKwh?: number;
 }
 
 export interface EnergyTransaction {
@@ -64,6 +67,9 @@ export function simulateDay(inputs: DaySimulationInputs): DaySimulationResult {
   const systemKw = clampInput(inputs.systemKw);
   const dailyProductionKwh = clampInput(inputs.dailyProductionKwh);
   const dailyConsumptionKwh = clampInput(inputs.dailyConsumptionKwh);
+  const minBatteryGuardrailPct = Math.min(90, Math.max(10, inputs.minBatteryGuardrailPct ?? 30));
+  const maxBuyPricePkr = Math.min(65, Math.max(25, inputs.maxBuyPricePkr ?? 45));
+  const masjidDonationKwh = Math.min(10, Math.max(0, inputs.masjidDonationKwh ?? 0));
   const productionWeights = distributionWeights(step => solarShape((step + 6) % 24));
   const consumptionWeights = distributionWeights(step => loadShape((step + 6) % 24));
   const transactions: EnergyTransaction[] = [];
@@ -73,6 +79,11 @@ export function simulateDay(inputs: DaySimulationInputs): DaySimulationResult {
   let gridImportedKwh = 0;
   let p2pSoldKwh = 0;
   let p2pBoughtKwh = 0;
+  let remainingCharityKwh = masjidDonationKwh;
+
+  // Higher battery reserve holds back a modest fraction of daytime surplus for backup
+  const sellableSurplusRatio = Math.max(0.35, 1 - Math.max(0, minBatteryGuardrailPct - 20) / 140);
+  const canBuyP2p = maxBuyPricePkr >= UNIT_ECONOMICS.P2P_CLEARING_PKR;
 
   let baselineNetPkr = 0;
   let modeledNetPkr = 0;
@@ -81,16 +92,23 @@ export function simulateDay(inputs: DaySimulationInputs): DaySimulationResult {
     const produced = dailyProductionKwh * productionWeights[step];
     const consumed = dailyConsumptionKwh * consumptionWeights[step];
     const selfConsumed = Math.min(produced, consumed);
-    const surplus = Math.max(0, produced - consumed);
+    let surplus = Math.max(0, produced - consumed);
     const deficit = Math.max(0, consumed - produced);
     const hour = (step / 2 + 6) % 24;
     const daylight = solarShape(hour);
 
+    // Optional Masjid charity pledge routed during afternoon solar hours (13:00-16:00)
+    if (remainingCharityKwh > 0 && hour >= 13 && hour < 16 && surplus > 0) {
+      const donated = Math.min(surplus * 0.5, remainingCharityKwh);
+      surplus -= donated;
+      remainingCharityKwh -= donated;
+    }
+
     // The local pool is a transparent demo assumption, not live neighborhood telemetry.
     const simulatedNeighborDemand = Math.max(0.12, systemKw * 0.035);
     const simulatedNeighborSupply = Math.max(0.08, systemKw * 0.022) * daylight;
-    const p2pSold = Math.min(surplus, simulatedNeighborDemand);
-    const p2pBought = Math.min(deficit, simulatedNeighborSupply);
+    const p2pSold = Math.min(surplus * sellableSurplusRatio, simulatedNeighborDemand);
+    const p2pBought = canBuyP2p ? Math.min(deficit, simulatedNeighborSupply) : 0;
     const gridExport = surplus - p2pSold;
     const gridImport = deficit - p2pBought;
 

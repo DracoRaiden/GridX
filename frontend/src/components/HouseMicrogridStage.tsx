@@ -1,12 +1,20 @@
 "use client";
 
 import { useMemo } from "react";
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, BatteryCharging, House, Moon, Sun, ZoomIn, ZoomOut, Zap } from "lucide-react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, BatteryCharging, Clock, House, Moon, RefreshCw, Sun, ZoomIn, ZoomOut, Zap } from "lucide-react";
 import type { ActiveTrade, GridState, HousesState } from "@/types/grid";
-import { getSocietyNodes, timeOfDay, weatherFor } from "@/lib/societyNodes";
+import { getSocietyNodes, type HouseNameOverrides, timeOfDay, weatherFor } from "@/lib/societyNodes";
 import SolarHouse, { houseAnchors, type HouseVariant } from "@/components/SolarHouse";
 
 export type ZoomLevel = "house" | "neighborhood";
+
+export interface DeviceRefreshControl {
+  lastSyncDisplay: string;
+  isRefreshing: boolean;
+  autoRefresh: boolean;
+  onRefresh: () => void;
+  onToggleAutoRefresh: () => void;
+}
 
 interface Props {
   grid: GridState;
@@ -18,6 +26,8 @@ interface Props {
   onSelectNode: (id: string) => void;
   onZoomLevelChange: (level: ZoomLevel) => void;
   hideZoomToggle?: boolean;
+  houseNameOverrides?: HouseNameOverrides;
+  refreshControl?: DeviceRefreshControl;
 }
 
 // House placement inside the 1000x440 stage (shared by the scene and the leader-line overlay).
@@ -208,8 +218,23 @@ function Callout({ className, label, value, detail, color = "text-orange-500" }:
   return <div className={`absolute z-10 rounded-xl border px-3 py-2 shadow-lg backdrop-blur-md ${className}`} style={{ background: "color-mix(in srgb, var(--solis-panel) 88%, transparent)", borderColor: "var(--solis-border)" }}><p className="flex items-center gap-1.5 text-[9px] solis-muted"><span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} />{label}</p><p className={`mt-1 font-mono text-lg font-bold ${color}`}>{value}</p><p className="text-[9px] solis-muted">{detail}</p></div>;
 }
 
-export default function HouseMicrogridStage({ grid, houses, trade, selectedNodeId, zoomLevel, firebaseConnected, onSelectNode, onZoomLevelChange, hideZoomToggle = false }: Props) {
-  const nodes = useMemo(() => getSocietyNodes(houses, grid), [houses, grid]);
+export default function HouseMicrogridStage({
+  grid,
+  houses,
+  trade,
+  selectedNodeId,
+  zoomLevel,
+  firebaseConnected,
+  onSelectNode,
+  onZoomLevelChange,
+  hideZoomToggle = false,
+  houseNameOverrides,
+  refreshControl,
+}: Props) {
+  const nodes = useMemo(
+    () => getSocietyNodes(houses, grid, houseNameOverrides),
+    [houses, grid, houseNameOverrides]
+  );
   const visibleNodes = nodes.filter(node => node.source === "NEIGHBOR SYNC" || firebaseConnected);
   const selected = nodes.find(node => node.id === selectedNodeId) || nodes[0];
   const selectedOnline = selected.source === "NEIGHBOR SYNC" || firebaseConnected;
@@ -245,7 +270,54 @@ export default function HouseMicrogridStage({ grid, houses, trade, selectedNodeI
           <div><p className="text-xs font-bold">{selected.name} <span className="font-normal solis-muted">• ID: {selected.nodeId}</span></p><p className="text-[9px] solis-muted">{selected.subtitle}</p></div>
           <span className="rounded-full border px-2 py-1 text-[9px] solis-muted" style={{ borderColor: "var(--solis-border)" }}>{weatherFor(grid)}</span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {refreshControl && (
+            <div
+              className="flex flex-wrap items-center gap-2 rounded-xl border px-2.5 py-1"
+              style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
+            >
+              <span className="inline-flex items-center gap-1.5 text-[10px] solis-muted">
+                <Clock className="h-3 w-3 text-cyan-400" />
+                <span>Last sync:</span>
+                <b suppressHydrationWarning className="font-mono text-[var(--solis-text)]">
+                  {refreshControl.lastSyncDisplay}
+                </b>
+              </span>
+              <span className="h-3.5 w-px bg-white/10" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={refreshControl.onRefresh}
+                disabled={refreshControl.isRefreshing}
+                aria-label="Pull latest device data"
+                title="Pull latest data from smart inverter & meter"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-orange-500/15 px-2.5 py-1 text-[10px] font-bold text-orange-400 transition hover:bg-orange-500/25 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3 w-3 ${refreshControl.isRefreshing ? "animate-spin" : ""}`} />
+                <span>{refreshControl.isRefreshing ? "Syncing..." : "Refresh"}</span>
+              </button>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={refreshControl.autoRefresh}
+                onClick={refreshControl.onToggleAutoRefresh}
+                title="Toggle automatic live device refresh"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-[10px] font-semibold transition hover:opacity-90"
+              >
+                <span className="solis-muted">Auto</span>
+                <span
+                  className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                    refreshControl.autoRefresh ? "bg-emerald-500" : "bg-slate-600/70"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3 w-3 rounded-full bg-white shadow transition-transform ${
+                      refreshControl.autoRefresh ? "translate-x-3.5" : "translate-x-0.5"
+                    }`}
+                  />
+                </span>
+              </button>
+            </div>
+          )}
           <span className="flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[9px] font-semibold solis-muted" style={{ borderColor: "var(--solis-border)" }}>{mode === "night" ? <Moon className="h-3 w-3 text-indigo-400" /> : <Sun className="h-3 w-3 text-orange-500" />}{grid.sim_time} • {mode === "night" ? "Night Mode" : mode === "dusk" ? "Golden Dusk" : mode === "dawn" ? "Dawn" : "Daytime"}</span>
           {!hideZoomToggle && (zoomLevel === "house" ? <button type="button" onClick={() => onZoomLevelChange("neighborhood")} className="solis-action flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-2 text-[10px] font-bold"><ZoomOut className="h-3.5 w-3.5" />Zoom Out • Sector C Map</button> : <button type="button" onClick={() => onZoomLevelChange("house")} className="solis-action flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-2 text-[10px] font-bold"><ZoomIn className="h-3.5 w-3.5" />Zoom In: {selected.name}</button>)}
         </div>

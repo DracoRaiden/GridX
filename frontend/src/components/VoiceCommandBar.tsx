@@ -101,8 +101,10 @@ const INITIAL_GREETING: CallLogEntry = {
 
 export default function VoiceCommandBar({
   notify,
+  houseName,
 }: {
   notify: (message: string, type?: "success" | "error") => void;
+  houseName?: string;
 }) {
   const [text, setText] = useState("");
   const [recording, setRecording] = useState(false);
@@ -506,7 +508,9 @@ export default function VoiceCommandBar({
             </div>
           </div>
 
-          <h2 className="mt-3 text-sm font-bold text-white">Echo-Grid Assistant</h2>
+          <h2 className="mt-3 text-sm font-bold text-white">
+            Echo-Grid Assistant{houseName ? ` • ${houseName}` : ""}
+          </h2>
           <p className="mt-0.5 text-[11px] text-slate-400">
             {recording
               ? "Tap the red stop button when you finish speaking"

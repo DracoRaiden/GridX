@@ -21,7 +21,7 @@ import {
   Zap,
 } from "lucide-react";
 import { scanBill } from "@/lib/api";
-import { saveSyncedBill } from "@/lib/billSync";
+import { parseConsumerName, saveSyncedBill } from "@/lib/billSync";
 import type { BillAuditResponse } from "@/types/grid";
 
 interface BillScannerModalProps {
@@ -477,7 +477,9 @@ export default function BillScannerModal({
                 <span>Digital twin personalized automatically</span>
               </div>
               <p className="mt-2 text-[10px] leading-5 solis-muted">
-                {result.target_house === "house_a" ? "House 14-A" : "Plaza Shop 4-B"} •{" "}
+                {parseConsumerName(result.consumer_name)?.displayName ||
+                  (result.target_house === "house_a" ? "House 14-A" : "Plaza Shop 4-B")}{" "}
+                •{" "}
                 {result.digital_twin_profile.system_kw.toFixed(1)} kW estimated solar •{" "}
                 {result.digital_twin_profile.daily_production_kwh.toFixed(1)} kWh/day production •{" "}
                 {result.digital_twin_profile.daily_consumption_kwh.toFixed(1)} kWh/day consumption.

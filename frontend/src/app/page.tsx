@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, ArrowUpRight, Bot, CloudSun, House, ShieldCheck, Sparkles, Sun, Zap } from "lucide-react";
 import SolarHouse from "@/components/SolarHouse";
+import Logo from "@/components/Logo";
 
 type SceneMode = "day" | "sunset" | "night";
 
@@ -61,7 +62,9 @@ export default function HomePage() {
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_15%_25%,rgba(249,115,22,0.12),transparent_48%),radial-gradient(ellipse_at_85%_75%,rgba(16,185,129,0.1),transparent_45%)]" />
 
         <header className="relative z-10 mx-auto flex max-w-[1600px] items-center justify-between px-5 py-5 lg:px-10">
-          <div className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl border border-orange-400/40 bg-slate-950/60 text-orange-400 backdrop-blur"><Sun className="h-5 w-5" /></span><span><b className="block text-sm font-black tracking-[.2em]">ECHO-GRID</b><small className="text-[10px] text-slate-300/75">Private Society Virtual Microgrid OS</small></span></div>
+          <Link href="/" className="cursor-pointer transition hover:opacity-90" aria-label="Echo-GRID Home">
+            <Logo />
+          </Link>
           <nav className="hidden items-center gap-2 md:flex"><a href="#problem" className="rounded-full border border-white/15 bg-slate-950/40 px-4 py-2 text-xs text-white/85 backdrop-blur hover:border-orange-400/60">The Problem</a><a href="#economics" className="rounded-full border border-white/15 bg-slate-950/40 px-4 py-2 text-xs text-white/85 backdrop-blur hover:border-orange-400/60">Unit Economics</a><a href="#agents" className="rounded-full border border-white/15 bg-slate-950/40 px-4 py-2 text-xs text-white/85 backdrop-blur hover:border-orange-400/60">Agent Architecture</a><Link href="/demo" className="cursor-pointer rounded-full bg-orange-500 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-orange-950/30 transition hover:bg-orange-400">Live Demo <ArrowRight className="ml-1 inline h-3.5 w-3.5" /></Link></nav>
           <Link href="/demo" className="cursor-pointer rounded-full bg-orange-500 px-4 py-2 text-xs font-bold text-white md:hidden">Live Demo</Link>
         </header>

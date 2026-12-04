@@ -1,15 +1,24 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Activity, AlertTriangle, CheckCircle2, FileUp, HelpCircle, Pause, Play, RotateCcw, Sparkles, Zap } from "lucide-react";
+import { Activity, AlertTriangle, BatteryCharging, CheckCircle2, Coins, FileUp, HeartHandshake, HelpCircle, Pause, Play, RotateCcw, ShieldCheck, Sparkles, Zap } from "lucide-react";
 import { scanBill } from "@/lib/api";
 import type { DigitalTwinProfile } from "@/types/grid";
 import { simulateDay, simulationSummary } from "@/lib/daySimulation";
+
+export interface HouseholdGuardrails {
+  minBatteryGuardrail: number;
+  maxBuyPricePkr: number;
+  masjidDonationKwh: number;
+  sourceLabel?: string;
+}
 
 interface Props {
   notify: (message: string, type?: "success" | "error") => void;
   digitalTwinProfile?: DigitalTwinProfile | null;
   onDigitalTwinProfileChange?: (profile: DigitalTwinProfile) => void;
+  houseName?: string;
+  guardrails?: HouseholdGuardrails;
 }
 
 const DEMO_VALUES = { systemKw: 8, dailyProductionKwh: 32, dailyConsumptionKwh: 18 };
@@ -23,15 +32,52 @@ function clockTime(step: number): string {
   return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
-export default function DaySimulationPanel({ notify, digitalTwinProfile, onDigitalTwinProfileChange }: Props) {
+export default function DaySimulationPanel({
+  notify,
+  digitalTwinProfile,
+  onDigitalTwinProfileChange,
+  houseName,
+  guardrails,
+}: Props) {
   const [inputs, setInputs] = useState(DEMO_VALUES);
   const [inputSource, setInputSource] = useState("Demo values");
+  const [minBatteryGuardrailPct, setMinBatteryGuardrailPct] = useState(
+    guardrails?.minBatteryGuardrail ?? 30
+  );
+  const [maxBuyPricePkr, setMaxBuyPricePkr] = useState(
+    guardrails?.maxBuyPricePkr ?? 45
+  );
+  const [masjidDonationKwh, setMasjidDonationKwh] = useState(
+    guardrails?.masjidDonationKwh ?? 0
+  );
+  const [guardrailCustomized, setGuardrailCustomized] = useState(false);
   const [step, setStep] = useState(0);
   const [running, setRunning] = useState(false);
   const [billLoading, setBillLoading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const appliedProfileRef = useRef<string | null>(null);
-  const result = useMemo(() => simulateDay(inputs), [inputs]);
+
+  const syncedMinBatt = guardrails?.minBatteryGuardrail ?? 30;
+  const syncedMaxBuy = guardrails?.maxBuyPricePkr ?? 45;
+  const syncedCharity = guardrails?.masjidDonationKwh ?? 0;
+
+  useEffect(() => {
+    if (guardrailCustomized) return;
+    setMinBatteryGuardrailPct(syncedMinBatt);
+    setMaxBuyPricePkr(syncedMaxBuy);
+    setMasjidDonationKwh(syncedCharity);
+  }, [syncedMinBatt, syncedMaxBuy, syncedCharity, guardrailCustomized]);
+
+  const result = useMemo(
+    () =>
+      simulateDay({
+        ...inputs,
+        minBatteryGuardrailPct,
+        maxBuyPricePkr,
+        masjidDonationKwh,
+      }),
+    [inputs, minBatteryGuardrailPct, maxBuyPricePkr, masjidDonationKwh]
+  );
   const finished = step >= 48;
   const isPlaying = running && !finished;
   const visibleTransactions = result.transactions.filter(transaction => transaction.step < step).reverse();
@@ -87,9 +133,12 @@ export default function DaySimulationPanel({ notify, digitalTwinProfile, onDigit
         dailyProductionKwh: bill.digital_twin_profile.daily_production_kwh,
         dailyConsumptionKwh: bill.digital_twin_profile.daily_consumption_kwh,
       });
+      setMinBatteryGuardrailPct(bill.recommended_guardrails.min_battery_guardrail);
+      setMaxBuyPricePkr(bill.recommended_guardrails.max_buy_price_pkr);
+      setGuardrailCustomized(false);
       setInputSource(`Bill estimate • ${bill.digital_twin_profile.utility_provider}`);
       reset();
-      notify("Bill totals converted to estimated daily values");
+      notify("Bill totals and AI guardrails loaded into simulator");
     } catch (error) {
       notify(error instanceof Error ? error.message : "Bill scan failed", "error");
     } finally {
@@ -113,9 +162,9 @@ export default function DaySimulationPanel({ notify, digitalTwinProfile, onDigit
         <div className="border-b p-5 sm:p-6" style={{ borderColor: "var(--solis-border)" }}>
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="max-w-2xl">
-              <p className="flex items-center gap-2 text-[9px] font-bold uppercase tracking-[.18em] text-orange-500"><Activity className="h-3.5 w-3.5" /> Interactive day demo</p>
+              <p className="flex items-center gap-2 text-[9px] font-bold uppercase tracking-[.18em] text-orange-500"><Activity className="h-3.5 w-3.5" /> Interactive day demo{houseName ? ` • ${houseName}` : ""}</p>
               <h2 className="mt-2 text-xl font-black sm:text-2xl">See a day of local energy trading</h2>
-              <p className="mt-2 text-xs leading-5 solis-muted">Set a household profile or upload a bill, then watch a simulated 24-hour day. Existing live controls and telemetry are unchanged.</p>
+              <p className="mt-2 text-xs leading-5 solis-muted">Set a household profile, tune your AI guardrails, or upload a bill, then watch a simulated 24-hour day. Existing live controls and telemetry are unchanged.</p>
             </div>
             <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[9px] font-semibold text-amber-600">LOCAL DEMO • NOT LIVE SETTLEMENT</span>
           </div>
@@ -165,6 +214,147 @@ export default function DaySimulationPanel({ notify, digitalTwinProfile, onDigit
               {[["Solar produced", `${result.producedKwh.toFixed(1)} kWh`, "text-amber-500"], ["Home consumed", `${result.consumedKwh.toFixed(1)} kWh`, "text-cyan-500"], ["Sold locally", `${result.p2pSoldKwh.toFixed(1)} kWh`, "text-emerald-500"], ["Total exported", `${(result.p2pSoldKwh + result.exportedToGridKwh).toFixed(1)} kWh`, "text-teal-500"], ["Grid import", `${result.gridImportedKwh.toFixed(1)} kWh`, "text-violet-500"]].map(([label, value, color]) => <div key={label} className="rounded-xl border p-3" style={{ borderColor: "var(--solis-border)", background: "var(--solis-panel)" }}><p className="text-[9px] solis-muted">{label}</p><p className={`mt-1 font-mono text-sm font-bold ${color}`}>{value}</p></div>)}
             </div>
           </section>
+        </div>
+      </section>
+
+      {/* Household AI Guardrails Panel (moved here from Dashboard) */}
+      <section className="solis-card p-5">
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 border-b pb-3.5"
+          style={{ borderColor: "var(--solis-border)" }}
+        >
+          <div className="flex items-center gap-2.5">
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-violet-500/15 text-violet-400">
+              <ShieldCheck className="h-4 w-4" />
+            </span>
+            <div>
+              <h3 className="text-sm font-bold">
+                Household AI Guardrails{houseName ? ` • ${houseName}` : ""}
+              </h3>
+              <p className="text-[10px] solis-muted">
+                {guardrailCustomized
+                  ? "Custom simulation guardrails active — adjust sliders to test trading impact"
+                  : guardrails?.sourceLabel || "Synced from live household device & bill profile"}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="rounded-full border border-violet-500/30 bg-violet-500/10 px-2.5 py-1 text-[10px] font-bold text-violet-300">
+              {guardrailCustomized ? "Custom Test" : "Synced Guardrails"}
+            </span>
+            {guardrailCustomized && (
+              <button
+                type="button"
+                onClick={() => {
+                  setGuardrailCustomized(false);
+                  setMinBatteryGuardrailPct(syncedMinBatt);
+                  setMaxBuyPricePkr(syncedMaxBuy);
+                  setMasjidDonationKwh(syncedCharity);
+                  reset();
+                  notify("Guardrails restored to synced defaults");
+                }}
+                className="cursor-pointer rounded-lg border px-2.5 py-1 text-[10px] font-semibold solis-muted transition hover:border-violet-400/50 hover:text-violet-300"
+                style={{ borderColor: "var(--solis-border)" }}
+              >
+                Reset to Synced
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-4 grid gap-3 md:grid-cols-3">
+          <div className="rounded-xl border border-violet-500/30 bg-violet-500/5 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-violet-300">
+                <BatteryCharging className="h-3.5 w-3.5" />
+                Min Battery Reserve
+              </span>
+              <span className="font-mono text-base font-black text-violet-300">
+                ≥ {minBatteryGuardrailPct.toFixed(0)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min={10}
+              max={90}
+              step={5}
+              value={minBatteryGuardrailPct}
+              onChange={(event) => {
+                setMinBatteryGuardrailPct(Number(event.target.value));
+                setGuardrailCustomized(true);
+                reset();
+              }}
+              aria-label="Minimum battery reserve guardrail percentage"
+              className="mt-3 w-full cursor-pointer accent-violet-400"
+            />
+            <div className="mt-1 flex justify-between text-[9px] solis-muted">
+              <span>10%</span>
+              <span>Reserve floor before selling surplus</span>
+              <span>90%</span>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                <Coins className="h-3.5 w-3.5" />
+                Max Buy Price Cap
+              </span>
+              <span className="font-mono text-base font-black text-cyan-300">
+                ≤ Rs. {maxBuyPricePkr.toFixed(0)}/kWh
+              </span>
+            </div>
+            <input
+              type="range"
+              min={25}
+              max={65}
+              step={1}
+              value={maxBuyPricePkr}
+              onChange={(event) => {
+                setMaxBuyPricePkr(Number(event.target.value));
+                setGuardrailCustomized(true);
+                reset();
+              }}
+              aria-label="Maximum buy price guardrail in PKR per kWh"
+              className="mt-3 w-full cursor-pointer accent-cyan-400"
+            />
+            <div className="mt-1 flex justify-between text-[9px] solis-muted">
+              <span>Rs. 25</span>
+              <span>{maxBuyPricePkr < 40 ? "Below Rs. 40 P2P rate (blocks buys)" : "Clears local P2P @ Rs. 40"}</span>
+              <span>Rs. 65</span>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                <HeartHandshake className="h-3.5 w-3.5" />
+                Masjid Charity Pledge
+              </span>
+              <span className="font-mono text-base font-black text-amber-300">
+                {masjidDonationKwh.toFixed(1)} kWh/day
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={10}
+              step={0.5}
+              value={masjidDonationKwh}
+              onChange={(event) => {
+                setMasjidDonationKwh(Number(event.target.value));
+                setGuardrailCustomized(true);
+                reset();
+              }}
+              aria-label="Masjid charity donation pledge in kWh per day"
+              className="mt-3 w-full cursor-pointer accent-amber-400"
+            />
+            <div className="mt-1 flex justify-between text-[9px] solis-muted">
+              <span>0 kWh</span>
+              <span>Routed during peak afternoon solar</span>
+              <span>10 kWh</span>
+            </div>
+          </div>
         </div>
       </section>
 

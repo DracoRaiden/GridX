@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, Building2, House, ShieldCheck, Sun } from "lucide-react";
+import { ArrowLeft, ArrowRight, Building2, House, ShieldCheck } from "lucide-react";
+import Logo from "@/components/Logo";
 
 export default function DemoRoleSelectPage() {
   const router = useRouter();
@@ -36,12 +37,9 @@ export default function DemoRoleSelectPage() {
             <span>Back to Home</span>
           </Link>
 
-          <div className="flex items-center gap-2.5">
-            <span className="grid h-9 w-9 place-items-center rounded-xl border border-orange-500/35 bg-orange-500/10 text-orange-400">
-              <Sun className="h-5 w-5" />
-            </span>
-            <span className="text-sm font-black tracking-[.18em]">ECHO-GRID</span>
-          </div>
+          <Link href="/" className="cursor-pointer transition hover:opacity-90" aria-label="Echo-GRID Home">
+            <Logo subtitle={false} />
+          </Link>
         </div>
 
         <div className="text-center">
