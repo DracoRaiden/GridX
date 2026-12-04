@@ -23,18 +23,28 @@ import BillScannerModal from "@/components/BillScannerModal";
 import ToastBanner from "@/components/ToastBanner";
 import DaySimulationPanel from "@/components/DaySimulationPanel";
 import DemoDocumentation from "@/components/DemoDocumentation";
+import VoiceCommandBar from "@/components/VoiceCommandBar";
 
 const viewTitles: Record<DashboardView, string> = {
-  overview: "Society Microgrid Overview",
-  nodes: "Society Nodes & Devices",
-  agents: "Agent Ops & O&M",
-  "bill-audit": "Bill Audit & Urdu AI",
-  simulator: "Interactive Day Simulation",
-  docs: "Help & Demo Walkthrough",
+  overview: "Dashboard",
+  simulator: "Try it Yourself",
+  nodes: "Control Center",
+  agents: "Transaction History",
+  "bill-audit": "Electricity Bill",
+  assistant: "Talk to Assistant",
+  docs: "Help and Walkthrough",
 };
 
 function isDashboardView(value: string | null): value is DashboardView {
-  return value === "overview" || value === "nodes" || value === "agents" || value === "bill-audit" || value === "simulator" || value === "docs";
+  return (
+    value === "overview" ||
+    value === "nodes" ||
+    value === "agents" ||
+    value === "bill-audit" ||
+    value === "simulator" ||
+    value === "assistant" ||
+    value === "docs"
+  );
 }
 
 function isWeatherLocation(value: string | null): value is WeatherLocation {
@@ -263,7 +273,7 @@ export default function DashboardPage() {
               </div>
               <div className="space-y-3 xl:col-span-5">
                 <section className="solis-card p-4"><h2 className="text-sm font-bold">Your energy controls</h2><p className="mt-2 text-[10px] leading-5 solis-muted">Try the separate day simulation with your own daily production and usage, or open the bill audit to review a bill and energy guardrails.</p><div className="mt-3 flex flex-wrap gap-2"><button type="button" onClick={() => goToView("simulator")} className="flex cursor-pointer items-center gap-2 rounded-lg bg-orange-500 px-3 py-2 text-[10px] font-bold text-white hover:bg-orange-400"><Play className="h-3.5 w-3.5" />Run day demo</button><button type="button" onClick={() => setBillOpen(true)} className="cursor-pointer rounded-lg border px-3 py-2 text-[10px] font-semibold transition hover:border-cyan-500/40 hover:text-cyan-400" style={{ borderColor: "var(--solis-border)" }}>Scan a bill</button></div></section>
-                <a href="/voice-agent" className="solis-card flex items-center gap-3 p-4 transition hover:border-emerald-500/40"><span className="grid h-9 w-9 place-items-center rounded-lg bg-emerald-500/10 text-emerald-500"><Mic className="h-4 w-4" /></span><span><b className="block text-xs">Open the Voice Agent</b><span className="mt-1 block text-[10px] solis-muted">Ask questions or set a household guardrail.</span></span></a>
+                <button type="button" onClick={() => goToView("assistant")} className="solis-card flex w-full cursor-pointer items-center gap-3 p-4 text-left transition hover:border-emerald-500/40"><span className="grid h-9 w-9 place-items-center rounded-lg bg-emerald-500/10 text-emerald-500"><Mic className="h-4 w-4" /></span><span><b className="block text-xs">Talk to Assistant</b><span className="mt-1 block text-[10px] solis-muted">Live Urdu &amp; English voice call to manage household guardrails.</span></span></button>
               </div>
             </div>
           </>}
@@ -288,12 +298,15 @@ export default function DashboardPage() {
             <SocietyNodeTable grid={realtime.grid} houses={realtime.houses} firebaseConnected={realtime.firebaseConnected} onInspect={inspectNode} />
           </>}
 
-          {view === "simulator" && <DaySimulationPanel notify={notify} />}
+          {/* Keep Try it Yourself mounted across tabs so the day demo runs asynchronously without resetting */}
+          <div className={view === "simulator" ? "block" : "hidden"} aria-hidden={view !== "simulator"}>
+            <DaySimulationPanel notify={notify} />
+          </div>
 
           {view === "docs" && <DemoDocumentation resident={isResident} />}
 
           {view === "agents" && <>
-            <ChaosControlBar active={realtime.grid.active_scenario} notify={notify} weatherLocation={weatherLocation} />
+            {!isResident && <ChaosControlBar active={realtime.grid.active_scenario} notify={notify} weatherLocation={weatherLocation} />}
             <div className="grid gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(300px,.6fr)]">
               <AgentReasoningTerminal logs={realtime.logs} />
               <section className="solis-card p-5"><div className="flex items-center gap-2"><Gauge className="h-4 w-4 text-orange-500" /><h2 className="text-sm font-bold">Grid-Guardian Diagnostics</h2></div><p className="mt-1 text-[10px] solis-muted">Kirchhoff balance and transformer thermal protection</p><div className="mt-5 rounded-xl border p-4" style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}><div className="flex items-baseline justify-between"><span className="text-xs solis-muted">Transformer Load</span><strong className={`font-mono text-2xl ${realtime.grid.transformer_load_pct >= 80 ? "text-red-500" : realtime.grid.transformer_load_pct >= 70 ? "text-amber-500" : "text-emerald-500"}`}>{realtime.grid.transformer_load_pct.toFixed(1)}%</strong></div><div className="mt-3 h-2 overflow-hidden rounded-full" style={{ background: "var(--solis-border)" }}><div className={`h-full rounded-full ${realtime.grid.transformer_load_pct >= 80 ? "bg-red-500" : realtime.grid.transformer_load_pct >= 70 ? "bg-amber-500" : "bg-emerald-500"}`} style={{ width: `${Math.min(100, realtime.grid.transformer_load_pct)}%` }} /></div><p className="mt-2 text-[9px] solis-muted">Thermal threshold: {realtime.grid.transformer_cap_pct.toFixed(1)}%</p></div><div className={`mt-3 rounded-xl border p-4 ${realtime.grid.kunda_alert.detected ? "border-red-500/30 bg-red-500/5" : ""}`} style={!realtime.grid.kunda_alert.detected ? { borderColor: "var(--solis-border)" } : undefined}><p className={`text-xs font-bold ${realtime.grid.kunda_alert.detected ? "text-red-500" : "text-emerald-500"}`}>{realtime.grid.kunda_alert.detected ? "KUNDA THEFT DETECTED" : "Kirchhoff audit clear"}</p><p className="mt-1 text-[10px] solis-muted">{realtime.grid.kunda_alert.detected ? `${realtime.grid.kunda_alert.leak_kw.toFixed(2)} kW leak • ${realtime.grid.kunda_alert.isolated_node || "Node isolated"} • ${realtime.grid.kunda_alert.explanation}` : "No live leakage alert reported by the Grid-Guardian."}</p></div><div className="mt-3"><StakeholderCards houses={realtime.houses} trade={realtime.activeTrade} /></div></section>
@@ -303,12 +316,14 @@ export default function DashboardPage() {
           {view === "bill-audit" && <>
             <div className="grid items-start gap-4 xl:grid-cols-2">
               <section className="space-y-3">
-                {!billOpen && <div className="solis-card p-5"><div className="flex items-center gap-2"><FileSearch className="h-5 w-5 text-orange-500" /><div><h2 className="text-sm font-bold">Pakistani Bill Audit • VLM</h2><p className="text-[10px] solis-muted">Upload a PESCO / LESCO bill or run one of the sample audits.</p></div></div><div className="mt-5 rounded-xl border border-dashed p-6 text-center" style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}><p className="text-xs font-semibold">Audit your 2026 net-billing losses</p><p className="mx-auto mt-2 max-w-md text-[10px] leading-5 solis-muted">Extract monthly units, export credits, and estimated local P2P savings. Your updated guardrails are reflected in the live house view when Firebase is connected.</p><button type="button" onClick={() => setBillOpen(true)} className="mt-4 cursor-pointer rounded-lg bg-orange-500 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-orange-400">Open Bill Scanner</button><div className="mt-4 flex flex-wrap justify-center gap-2 text-[9px] solis-muted"><span className="rounded-full border px-2 py-1" style={{ borderColor: "var(--solis-border)" }}>PESCO sample</span><span className="rounded-full border px-2 py-1" style={{ borderColor: "var(--solis-border)" }}>LESCO sample</span><span className="rounded-full border px-2 py-1" style={{ borderColor: "var(--solis-border)" }}>JPG / PNG / WebP</span></div></div></div>}
+                {!billOpen && <div className="solis-card p-5"><div className="flex items-center gap-2"><FileSearch className="h-5 w-5 text-orange-500" /><div><h2 className="text-sm font-bold">Electricity Bill Audit</h2><p className="text-[10px] solis-muted">Upload a PESCO / LESCO bill or run one of the sample audits.</p></div></div><div className="mt-5 rounded-xl border border-dashed p-6 text-center" style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}><p className="text-xs font-semibold">Audit your 2026 net-billing losses</p><p className="mx-auto mt-2 max-w-md text-[10px] leading-5 solis-muted">Extract monthly units, export credits, and estimated local P2P savings. Sync the audited bill to your dashboard profile with one click.</p><button type="button" onClick={() => setBillOpen(true)} className="mt-4 cursor-pointer rounded-lg bg-orange-500 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-orange-400">Open Bill Scanner</button><div className="mt-4 flex flex-wrap justify-center gap-2 text-[9px] solis-muted"><span className="rounded-full border px-2 py-1" style={{ borderColor: "var(--solis-border)" }}>PESCO sample</span><span className="rounded-full border px-2 py-1" style={{ borderColor: "var(--solis-border)" }}>LESCO sample</span><span className="rounded-full border px-2 py-1" style={{ borderColor: "var(--solis-border)" }}>JPG / PNG / WebP</span></div></div></div>}
                 {billOpen && <BillScannerModal open inline onClose={() => setBillOpen(false)} notify={notify} onSynced={handleBillSynced} />}
               </section>
-              <div className="space-y-3"><div className="solis-card p-4"><div className="flex items-center gap-2"><Bot className="h-4 w-4 text-cyan-500" /><h3 className="text-xs font-bold">Guardrails stay in sync</h3></div><p className="mt-2 text-[10px] leading-5 solis-muted">Voice and bill-audit changes use the FastAPI endpoints. Watch the House 14-A and Workshop cards on Microgrid Overview for synchronized telemetry.</p><a href="/voice-agent" className="mt-3 inline-flex items-center gap-2 text-[10px] font-semibold text-emerald-500"><Mic className="h-3.5 w-3.5" />Open the Voice Agent</a><div className="mt-3 flex items-center gap-2 text-[9px] text-cyan-500"><Landmark className="h-3.5 w-3.5" />Resident • Society • Grid-Guardian</div></div></div>
+              <div className="space-y-3"><div className="solis-card p-4"><div className="flex items-center gap-2"><Bot className="h-4 w-4 text-cyan-500" /><h3 className="text-xs font-bold">Guardrails stay in sync</h3></div><p className="mt-2 text-[10px] leading-5 solis-muted">Bill-audit and voice-assistant changes update resident guardrails live. Sync your audited bill to see full details on the Dashboard.</p><button type="button" onClick={() => goToView("assistant")} className="mt-3 inline-flex cursor-pointer items-center gap-2 text-[10px] font-semibold text-emerald-500 hover:underline"><Mic className="h-3.5 w-3.5" />Open Talk to Assistant</button><div className="mt-3 flex items-center gap-2 text-[9px] text-cyan-500"><Landmark className="h-3.5 w-3.5" />Resident • Society • Grid-Guardian</div></div></div>
             </div>
           </>}
+
+          {view === "assistant" && <VoiceCommandBar notify={notify} />}
         </main>
       </div>
       {view !== "bill-audit" && <BillScannerModal open={billOpen} onClose={() => setBillOpen(false)} notify={notify} onSynced={handleBillSynced} />}

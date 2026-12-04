@@ -1,1 +1,8 @@
-export type DashboardView = "overview" | "nodes" | "agents" | "bill-audit" | "simulator" | "docs";
+export type DashboardView =
+  | "overview"
+  | "simulator"
+  | "nodes"
+  | "agents"
+  | "bill-audit"
+  | "assistant"
+  | "docs";
