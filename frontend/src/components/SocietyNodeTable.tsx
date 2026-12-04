@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, Search, ZoomIn } from "lucide-react";
 import type { GridState, HousesState } from "@/types/grid";
-import { getSocietyNodes, type SocietyNode, weatherFor } from "@/lib/societyNodes";
+import { getSocietyNodes, type HouseNameOverrides, type SocietyNode, weatherFor } from "@/lib/societyNodes";
 
 type StatusFilter = "Total" | "Online" | "Alarm / Kunda" | "Offline";
 type RoleFilter = "All" | "Prosumer" | "Consumer" | "Community";
@@ -15,11 +15,26 @@ function matchesIsolatedNode(node: SocietyNode, isolatedNode: string | null): bo
   return candidates.some(candidate => candidate === target || target.includes(candidate));
 }
 
-export default function SocietyNodeTable({ grid, houses, firebaseConnected, onInspect }: { grid: GridState; houses: HousesState; firebaseConnected: boolean; onInspect: (id: string) => void }) {
+export default function SocietyNodeTable({
+  grid,
+  houses,
+  firebaseConnected,
+  onInspect,
+  houseNameOverrides,
+}: {
+  grid: GridState;
+  houses: HousesState;
+  firebaseConnected: boolean;
+  onInspect: (id: string) => void;
+  houseNameOverrides?: HouseNameOverrides;
+}) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("Total");
   const [roleFilter, setRoleFilter] = useState<RoleFilter>("All");
   const [search, setSearch] = useState("");
-  const nodes = useMemo(() => getSocietyNodes(houses, grid), [houses, grid]);
+  const nodes = useMemo(
+    () => getSocietyNodes(houses, grid, houseNameOverrides),
+    [houses, grid, houseNameOverrides]
+  );
   const kundaDetected = grid.kunda_alert.detected;
   const isolatedLabel = grid.kunda_alert.isolated_node?.trim() || "Feeder Tap C";
   const leakSummary = `${isolatedLabel} · ${grid.kunda_alert.leak_kw.toFixed(1)} kW leak`;

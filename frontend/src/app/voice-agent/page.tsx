@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, Mic } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
+import { LogoMark } from "@/components/Logo";
 import VoiceCommandBar from "@/components/VoiceCommandBar";
 import ToastBanner, { ToastState } from "@/components/ToastBanner";
 
@@ -25,8 +26,8 @@ export default function VoiceAgentPage() {
           <ArrowLeft className="h-4 w-4" />Back to Dashboard
         </Link>
         <header className="my-5 flex items-center gap-3">
-          <div className="grid h-10 w-10 place-items-center rounded-xl border border-emerald-400/30 bg-emerald-400/10"><Mic className="h-5 w-5 text-emerald-400" /></div>
-          <div><p className="text-[10px] font-bold tracking-[.18em] text-emerald-400">ECHO-GRID</p><h1 className="text-xl font-bold">Talk to Assistant</h1></div>
+          <LogoMark className="h-10 w-10 shrink-0" />
+          <div><p className="text-[10px] font-bold tracking-[.18em] text-orange-400">ECHO-GRID</p><h1 className="text-xl font-bold">Talk to Assistant</h1></div>
         </header>
         <VoiceCommandBar notify={notify} />
       </div>

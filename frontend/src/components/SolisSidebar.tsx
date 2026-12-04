@@ -13,8 +13,8 @@ import {
   Mic,
   Play,
   SlidersHorizontal,
-  Sun,
 } from "lucide-react";
+import { LogoMark } from "@/components/Logo";
 import type { DashboardView } from "@/lib/dashboard";
 
 const items: Array<{
@@ -36,10 +36,12 @@ export default function SolisSidebar({
   active,
   onNavigate,
   role = "resident",
+  residentName,
 }: {
   active: DashboardView;
   onNavigate: (view: DashboardView) => void;
   role?: "resident" | "manager";
+  residentName?: string;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const visibleItems = items.filter((item) => item.roles.includes(role));
@@ -53,18 +55,18 @@ export default function SolisSidebar({
     >
       <Link
         href="/"
-        className="flex h-[64px] cursor-pointer items-center gap-3 border-b px-4"
+        className="flex h-[64px] cursor-pointer items-center gap-2.5 border-b px-4 transition hover:opacity-90"
         style={{ borderColor: "var(--solis-border)" }}
-        title="Echo-Grid home"
+        title="Echo-GRID home"
       >
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-orange-500/10 text-orange-500">
-          <Sun className="h-5 w-5" />
-        </span>
+        <LogoMark className="h-9 w-9 shrink-0" />
         {!collapsed && (
-          <span>
-            <span className="block text-sm font-black tracking-[.14em]">echo-grid</span>
-            <span className="block text-[9px] solis-muted">
-              {role === "manager" ? "Society Manager" : "Residential User"}
+          <span className="leading-tight">
+            <b className="block text-[15px] font-black tracking-tight">
+              Echo<span className="text-orange-500">-GRID</span>
+            </b>
+            <span className="block max-w-[140px] truncate text-[9px] solis-muted">
+              {role === "manager" ? "Society Manager" : residentName || "Residential User"}
             </span>
           </span>
         )}

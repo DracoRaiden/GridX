@@ -1,7 +1,15 @@
 import type { GridState, HousesState } from "@/types/grid";
+import { parseConsumerName } from "@/lib/billSync";
 
 export type SocietyNodeKind = "prosumer" | "consumer" | "community";
 export type SocietyNodeSource = "LIVE SYNC" | "NEIGHBOR SYNC";
+
+export interface HouseNameOverride {
+  name: string;
+  subtitle?: string | null;
+}
+
+export type HouseNameOverrides = Partial<Record<"house_a" | "house_b", HouseNameOverride>>;
 
 export interface SocietyNode {
   id: string;
@@ -28,21 +36,59 @@ function sunFactor(hour: number): number {
   return Math.max(0, Math.sin(((hour - 6) / 12) * Math.PI));
 }
 
-export function getSocietyNodes(houses: HousesState, grid: GridState): SocietyNode[] {
+function resolveNodeLabel(
+  rawHouseName: string | undefined,
+  override: HouseNameOverride | undefined,
+  defaultName: string,
+  defaultSubtitle: string
+): { name: string; subtitle: string } {
+  if (override?.name?.trim()) {
+    return {
+      name: override.name.trim(),
+      subtitle: override.subtitle?.trim() || defaultSubtitle,
+    };
+  }
+  const parsed = parseConsumerName(rawHouseName);
+  if (parsed && parsed.displayName) {
+    return {
+      name: parsed.displayName,
+      subtitle: parsed.locationDetail || defaultSubtitle,
+    };
+  }
+  return { name: defaultName, subtitle: defaultSubtitle };
+}
+
+export function getSocietyNodes(
+  houses: HousesState,
+  grid: GridState,
+  nameOverrides?: HouseNameOverrides
+): SocietyNode[] {
   const hour = hourOfDay(grid.sim_time);
   const sunlight = sunFactor(hour) * (grid.active_scenario === "CLOUD_DROP" ? 0.4 : 1);
   const neighborSolar = houses.house_a.solar_kw;
+  const houseALabel = resolveNodeLabel(
+    houses.house_a.name,
+    nameOverrides?.house_a,
+    "House 14-A",
+    "Solar Villa"
+  );
+  const houseBLabel = resolveNodeLabel(
+    houses.house_b.name,
+    nameOverrides?.house_b,
+    "Plaza Shop 4-B",
+    "Workshop"
+  );
 
   return [
     {
-      id: "house_a", nodeId: "SEC-14A", name: "House 14-A", subtitle: "Solar Villa",
+      id: "house_a", nodeId: "SEC-14A", name: houseALabel.name, subtitle: houseALabel.subtitle,
       kind: "prosumer", source: "LIVE SYNC", solarKw: houses.house_a.solar_kw,
       loadKw: houses.house_a.load_kw, batteryPct: houses.house_a.battery_pct,
       walletPkr: houses.house_a.wallet_pkr,
       dailyValuePkr: Math.max(0, houses.house_a.wallet_pkr - houses.house_a.wapda_baseline_pkr),
     },
     {
-      id: "house_b", nodeId: "SEC-PLZ-4B", name: "Plaza Shop 4-B", subtitle: "Workshop",
+      id: "house_b", nodeId: "SEC-PLZ-4B", name: houseBLabel.name, subtitle: houseBLabel.subtitle,
       kind: "consumer", source: "LIVE SYNC", solarKw: houses.house_b.solar_kw,
       loadKw: houses.house_b.load_kw, batteryPct: houses.house_b.battery_pct,
       walletPkr: houses.house_b.wallet_pkr, dailyValuePkr: houses.house_b.saved_vs_grid_pkr,

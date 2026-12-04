@@ -1,15 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   ArrowDownLeft,
+  ArrowRight,
   ArrowUpRight,
   BatteryCharging,
   BatteryLow,
+  Calendar,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Coins,
-  Cpu,
   FileSearch,
   Gauge,
   House,
@@ -23,18 +26,26 @@ import {
   Zap,
 } from "lucide-react";
 import { isFirebaseConfigured } from "@/lib/firebase";
-import { clearSyncedBill, useSyncedBill } from "@/lib/billSync";
+import { resolveHouseIdentity, clearSyncedBill, useSyncedBill } from "@/lib/billSync";
 import { WEATHER_LOCATIONS, type BillAuditResponse, type DigitalTwinProfile, type FirebaseRootState, type WeatherLocation } from "@/types/grid";
 import { useGridRealtime } from "@/hooks/useGridRealtime";
 import type { DashboardView } from "@/lib/dashboard";
 import type { ToastState } from "@/components/ToastBanner";
 import type { ZoomLevel } from "@/components/HouseMicrogridStage";
-import { getSocietyNodes } from "@/lib/societyNodes";
+import { getSocietyNodes, type HouseNameOverrides } from "@/lib/societyNodes";
+import {
+  addDaysIso,
+  addMonthsIso,
+  buildUsageDataset,
+  formatIsoDate,
+  formatIsoMonth,
+  type UsageGranularity,
+} from "@/lib/usageTelemetry";
 import SolisSidebar from "@/components/SolisSidebar";
 import TopControlBar from "@/components/TopControlBar";
 import SocietyOverviewCards from "@/components/SocietyOverviewCards";
 import HouseMicrogridStage from "@/components/HouseMicrogridStage";
-import HouseDailyBreakdown from "@/components/HouseDailyBreakdown";
+import ChartAnalysisPanel from "@/components/ChartAnalysisPanel";
 import SocietyNodeTable from "@/components/SocietyNodeTable";
 import ChaosControlBar from "@/components/ChaosControlBar";
 import AgentReasoningTerminal from "@/components/AgentReasoningTerminal";
@@ -72,8 +83,14 @@ function isWeatherLocation(value: string | null): value is WeatherLocation {
   return WEATHER_LOCATIONS.some(location => location === value);
 }
 
+const STATIC_FALLBACK_NOW = new Date(2026, 0, 1, 12, 0, 0);
+const STATIC_FALLBACK_ISO = "2026-01-01";
+const STATIC_FALLBACK_WEEK_START = "2025-12-26";
+const STATIC_FALLBACK_MONTH = "2026-01";
+
 export default function DashboardPage() {
   const realtime = useGridRealtime();
+  const refreshRealtime = realtime.refresh;
   const syncedBill = useSyncedBill();
   const [role, setRole] = useState<"resident" | "manager">("resident");
   const [view, setView] = useState<DashboardView>("overview");
@@ -88,6 +105,16 @@ export default function DashboardPage() {
   const [tourStartToken, setTourStartToken] = useState(0);
   const [guidedTourActive, setGuidedTourActive] = useState(false);
   const [guidedTourStep, setGuidedTourStep] = useState<GuidedTourStep | null>(null);
+  const [autoRefresh, setAutoRefresh] = useState(false);
+  const [clockNow, setClockNow] = useState<Date>(STATIC_FALLBACK_NOW);
+  const [clockHydrated, setClockHydrated] = useState(false);
+  const todayIso = useMemo(() => formatIsoDate(clockNow), [clockNow]);
+  const currentMonthIso = useMemo(() => formatIsoMonth(clockNow), [clockNow]);
+  const [usageGranularity, setUsageGranularity] = useState<UsageGranularity>("day");
+  const [selectedDate, setSelectedDate] = useState<string>(STATIC_FALLBACK_ISO);
+  const [rangeStart, setRangeStart] = useState<string>(STATIC_FALLBACK_WEEK_START);
+  const [rangeEnd, setRangeEnd] = useState<string>(STATIC_FALLBACK_ISO);
+  const [selectedMonth, setSelectedMonth] = useState<string>(STATIC_FALLBACK_MONTH);
   const [toast, setToast] = useState<ToastState | null>(() =>
     isFirebaseConfigured ? null : { id: 0, type: "error", message: "Firebase is not configured; showing safe baseline telemetry." }
   );
@@ -111,6 +138,70 @@ export default function DashboardPage() {
     };
     if (cityKey && restoredCity[cityKey]) setWeatherLocation(restoredCity[cityKey]);
   }, []);
+
+  const handleManualRefresh = useCallback(async () => {
+    try {
+      const res = await refreshRealtime();
+      setClockNow(new Date());
+      notify(
+        res.source === "firebase"
+          ? "Pulled latest telemetry from smart device"
+          : "Synced latest device telemetry from server"
+      );
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not refresh device telemetry.", "error");
+    }
+  }, [refreshRealtime, notify]);
+
+  const handleToggleAutoRefresh = useCallback(() => {
+    const next = !autoRefresh;
+    setAutoRefresh(next);
+    notify(next ? "Auto-sync enabled — pulling device data every 15s" : "Auto-sync paused");
+  }, [autoRefresh, notify]);
+
+  useEffect(() => {
+    const now = new Date();
+    const today = formatIsoDate(now);
+    const frame = window.requestAnimationFrame(() => {
+      setClockNow(now);
+      setSelectedDate(today);
+      setRangeStart(addDaysIso(today, -6));
+      setRangeEnd(today);
+      setSelectedMonth(formatIsoMonth(now));
+      setClockHydrated(true);
+    });
+    const ticker = window.setInterval(() => setClockNow(new Date()), 30000);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearInterval(ticker);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!autoRefresh) return;
+    let active = true;
+    const pullLatest = async () => {
+      try {
+        await refreshRealtime();
+        if (active) setClockNow(new Date());
+      } catch (error) {
+        if (!active) return;
+        setAutoRefresh(false);
+        notify(
+          `Auto-sync stopped: ${error instanceof Error ? error.message : "Could not refresh device telemetry."}`,
+          "error"
+        );
+      }
+    };
+    void pullLatest();
+    const poller = window.setInterval(() => {
+      void pullLatest();
+    }, 15000);
+    return () => {
+      active = false;
+      window.clearInterval(poller);
+    };
+  }, [autoRefresh, notify, refreshRealtime]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -198,7 +289,31 @@ export default function DashboardPage() {
     setView("overview");
     setBillOpen(false);
   }, []);
-  const nodes = getSocietyNodes(realtime.houses, realtime.grid);
+  const houseAIdentity = useMemo(
+    () => resolveHouseIdentity("house_a", syncedBill, realtime.houses.house_a.name),
+    [syncedBill, realtime.houses.house_a.name]
+  );
+  const houseBIdentity = useMemo(
+    () => resolveHouseIdentity("house_b", syncedBill, realtime.houses.house_b.name),
+    [syncedBill, realtime.houses.house_b.name]
+  );
+  const houseNameOverrides = useMemo<HouseNameOverrides>(
+    () => ({
+      house_a: {
+        name: houseAIdentity.displayName,
+        subtitle: houseAIdentity.locationDetail || "Solar Villa",
+      },
+      house_b: {
+        name: houseBIdentity.displayName,
+        subtitle: houseBIdentity.locationDetail || "Workshop",
+      },
+    }),
+    [houseAIdentity, houseBIdentity]
+  );
+  const nodes = useMemo(
+    () => getSocietyNodes(realtime.houses, realtime.grid, houseNameOverrides),
+    [realtime.houses, realtime.grid, houseNameOverrides]
+  );
   const storedProfiles = [realtime.houses.house_a.digital_twin_profile, realtime.houses.house_b.digital_twin_profile]
     .filter((profile): profile is DigitalTwinProfile => profile != null)
     .sort((left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at));
@@ -207,15 +322,16 @@ export default function DashboardPage() {
   const isResident = !isManager;
   const dashboardTitle = viewTitles[view];
 
-  // Single-residential-user house & last synced device telemetry (House 14-A by default, or synced consumer home)
-  const residentNodeId =
+  // Single-residential-user house & last synced device telemetry (renamed from synced bill)
+  const residentNodeId: "house_a" | "house_b" =
     syncedBill?.audit.target_house === "house_b" ||
     (syncedBill?.audit.role === "CONSUMER" && (syncedBill.audit.exported_solar_kwh ?? 0) <= 0)
       ? "house_b"
       : "house_a";
   const residentIsHouseA = residentNodeId === "house_a";
   const residentHouse = residentIsHouseA ? realtime.houses.house_a : realtime.houses.house_b;
-  const elapsedDayHours = Math.max(0.5, (realtime.grid.step_index + 1) * 0.5);
+  const residentIdentity = residentIsHouseA ? houseAIdentity : houseBIdentity;
+  const residentDisplayName = residentIdentity.displayName;
   const liveSolarKw = residentHouse.solar_kw;
   const liveLoadKw = residentHouse.load_kw;
   const liveBatteryPct = residentHouse.battery_pct;
@@ -229,39 +345,78 @@ export default function DashboardPage() {
   const liveExportKw = Math.max(0, liveSolarKw - liveLoadKw - liveChargeKw);
   const liveImportKw = Math.max(0, liveLoadKw - liveSolarKw - liveDischargeKw);
 
-  const syncedDailyYieldKwh = Number(
-    (
-      Math.max(
-        liveSolarKw * Math.min(6.0, elapsedDayHours * 0.6),
-        residentIsHouseA ? realtime.societyMetrics.total_kwh_traded + liveSolarKw * 0.5 : 0
-      )
-    ).toFixed(2)
+  const usageDataset = useMemo(
+    () =>
+      buildUsageDataset({
+        granularity: usageGranularity,
+        selectedDate,
+        rangeStart,
+        rangeEnd,
+        selectedMonth,
+        now: clockNow,
+        anchor: {
+          isProsumer: residentIsHouseA,
+          liveSolarKw,
+          liveLoadKw,
+          liveBatteryPct,
+          minGuardrailPct: liveMinGuardrail,
+          grid: realtime.grid,
+          digitalTwinProfile: activeDigitalTwinProfile,
+        },
+      }),
+    [
+      usageGranularity,
+      selectedDate,
+      rangeStart,
+      rangeEnd,
+      selectedMonth,
+      clockNow,
+      residentIsHouseA,
+      liveSolarKw,
+      liveLoadKw,
+      liveBatteryPct,
+      liveMinGuardrail,
+      realtime.grid,
+      activeDigitalTwinProfile,
+    ]
   );
-  const syncedConsumptionKwh = Number(
-    Math.max(liveLoadKw * Math.min(12.0, elapsedDayHours * 0.65), liveLoadKw * 0.5).toFixed(2)
-  );
-  const syncedChargeKwh = Number(
-    Math.max(liveChargeKw * 0.5, residentIsHouseA ? Math.max(0, (liveBatteryPct - 35) * 0.12) : 0).toFixed(2)
-  );
-  const syncedDischargeKwh = Number(
-    Math.max(liveDischargeKw * 0.5, residentIsHouseA ? Math.max(0, (65 - liveBatteryPct) * 0.08) : liveLoadKw * 0.25).toFixed(2)
-  );
-  const syncedExportKwh = Number(
-    (
-      residentIsHouseA
-        ? Math.max(realtime.societyMetrics.total_kwh_traded, liveExportKw * 0.5)
-        : liveExportKw * 0.5
-    ).toFixed(2)
-  );
-  const syncedImportKwh = Number(
-    Math.max(
-      liveImportKw * Math.min(8.0, elapsedDayHours * 0.5),
-      !residentIsHouseA ? realtime.societyMetrics.total_kwh_traded : 0
-    ).toFixed(2)
-  );
+
   const lastSyncDisplay = realtime.lastUpdatedAt
     ? new Date(realtime.lastUpdatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
-    : realtime.grid.sim_time;
+    : clockHydrated
+      ? clockNow.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+      : realtime.grid.sim_time;
+
+  const handleStepDate = (direction: -1 | 1) => {
+    if (usageGranularity === "day") {
+      const next = addDaysIso(selectedDate, direction);
+      if (next <= todayIso) setSelectedDate(next);
+    } else if (usageGranularity === "week") {
+      const nextStart = addDaysIso(rangeStart, direction * 7);
+      const nextEnd = addDaysIso(rangeEnd, direction * 7);
+      if (direction === -1) {
+        setRangeStart(nextStart);
+        setRangeEnd(nextEnd);
+      } else if (rangeEnd < todayIso) {
+        const clampedEnd = nextEnd > todayIso ? todayIso : nextEnd;
+        setRangeStart(addDaysIso(clampedEnd, -6));
+        setRangeEnd(clampedEnd);
+      }
+    } else {
+      const nextMonth = addMonthsIso(selectedMonth, direction);
+      if (nextMonth <= currentMonthIso) setSelectedMonth(nextMonth);
+    }
+  };
+
+  const canStepForward =
+    usageGranularity === "day"
+      ? selectedDate < todayIso
+      : usageGranularity === "week"
+        ? rangeEnd < todayIso
+        : selectedMonth < currentMonthIso;
+
+  const yieldPeriodPrefix =
+    usageGranularity === "day" ? "Daily" : usageGranularity === "week" ? "Weekly" : "Monthly";
 
   // Filter Transaction History strictly to this residential user's own trades & actions
   const residentLogs = realtime.logs.filter((entry) => {
@@ -269,6 +424,7 @@ export default function DashboardPage() {
     const action = (entry.action || "").toUpperCase();
     const msg = (entry.message || "").toLowerCase();
     if (agent === "VOICE_AGENT" || agent === "BILL_AUDITOR") return true;
+    if (residentDisplayName && msg.includes(residentDisplayName.toLowerCase())) return true;
     if (residentIsHouseA) {
       if (agent === "PROSUMER" || agent === "PROSUMER_14A") return true;
       if (action === "P2P_SETTLED" && (msg.includes("house 14-a") || msg.includes("house_a"))) return true;
@@ -307,7 +463,7 @@ export default function DashboardPage() {
                 </span>
               </div>
               <p className="mt-1 text-sm font-extrabold">
-                {audit.consumer_name || (syncedProsumer ? "House 14-A (Solar Villa)" : "Plaza Shop 4-B (Workshop)")}
+                {audit.consumer_name || residentIdentity.fullName}
               </p>
             </div>
           </div>
@@ -335,7 +491,7 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
           <div className="rounded-xl border border-amber-500/30 bg-slate-950/35 p-3">
             <div className="flex items-center justify-between text-[10px] font-semibold text-amber-300">
               <span>Monthly Utility Bill</span>
@@ -370,19 +526,6 @@ export default function DashboardPage() {
               {syncedProsumer ? `Recovers Rs. ${fmt(audit.net_billing_loss_pkr)} net-billing loss` : "vs Rs. 65/kWh peak grid"}
             </p>
           </div>
-
-          <div className="rounded-xl border border-violet-500/35 bg-slate-950/35 p-3">
-            <div className="flex items-center justify-between text-[10px] font-semibold text-violet-300">
-              <span>Synced AI Guardrails</span>
-              <BatteryCharging className="h-3.5 w-3.5 text-violet-400" />
-            </div>
-            <p className="mt-1 font-mono text-base font-black text-violet-300">
-              Batt ≥ {audit.recommended_guardrails.min_battery_guardrail}%
-            </p>
-            <p className="text-[10px] solis-muted">
-              Max Buy ≤ Rs. {audit.recommended_guardrails.max_buy_price_pkr}/kWh
-            </p>
-          </div>
         </div>
       </section>
     );
@@ -390,7 +533,12 @@ export default function DashboardPage() {
 
   return (
     <div data-theme={theme} className="solis-app flex">
-      <SolisSidebar active={view} onNavigate={goToView} role={role} />
+      <SolisSidebar
+        active={view}
+        onNavigate={goToView}
+        role={role}
+        residentName={residentIdentity.isFromBill ? residentDisplayName : undefined}
+      />
       <div className="min-w-0 flex-1">
         <TopControlBar
           grid={realtime.grid}
@@ -405,10 +553,10 @@ export default function DashboardPage() {
           guidedTourStep={guidedTourStep}
         />
         <main className="mx-auto max-w-[1720px] space-y-4 p-4 lg:p-5">
-          {/* DASHBOARD: Strictly for Residential User (House -> Device Stats -> Synced Bill at bottom) */}
+          {/* DASHBOARD: Residential User (House + Refresh -> Current Usage w/ Date & Period -> Chart Analysis -> Quick Actions -> Bill Sync) */}
           {isResident && view === "overview" && (
             <div className="space-y-4">
-              {/* 1. User's House at the Top */}
+              {/* 1. User's House at the Top (renamed to bill consumer name + refresh toggle & last sync time) */}
               <HouseMicrogridStage
                 grid={realtime.grid}
                 houses={realtime.houses}
@@ -419,68 +567,184 @@ export default function DashboardPage() {
                 onSelectNode={() => undefined}
                 onZoomLevelChange={() => undefined}
                 hideZoomToggle
+                houseNameOverrides={houseNameOverrides}
+                refreshControl={{
+                  lastSyncDisplay,
+                  isRefreshing: realtime.isRefreshing,
+                  autoRefresh,
+                  onRefresh: () => void handleManualRefresh(),
+                  onToggleAutoRefresh: handleToggleAutoRefresh,
+                }}
               />
 
-              {/* 2. Current Stats & Last Synced Device Data Under the House */}
+              {/* 2. Current Usage Tab: Date / Date-Range Picker + Day / Week / Month Selector */}
               <section className="solis-card p-4 sm:p-5">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3" style={{ borderColor: "var(--solis-border)" }}>
-                  <div className="flex items-center gap-2.5">
-                    <span className="grid h-9 w-9 place-items-center rounded-xl bg-cyan-500/15 text-cyan-400">
-                      <Cpu className="h-4 w-4" />
-                    </span>
-                    <div>
-                      <h2 className="text-sm font-bold">Current Device Stats • {residentHouse.name}</h2>
-                      <p className="text-[10px] solis-muted">
-                        Last synced data from smart inverter &amp; meter • {realtime.firebaseConnected ? `Live sync (${lastSyncDisplay})` : `Last synced at ${lastSyncDisplay}`}
-                      </p>
+                <div
+                  className="flex flex-wrap items-center justify-between gap-3 border-b pb-3.5"
+                  style={{ borderColor: "var(--solis-border)" }}
+                >
+                  {/* Control 1: Date / Date Range Picker */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleStepDate(-1)}
+                      aria-label={`Previous ${usageGranularity}`}
+                      className="grid h-9 w-9 cursor-pointer place-items-center rounded-xl border solis-muted transition hover:border-orange-500/50 hover:text-orange-400"
+                      style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+
+                    <div
+                      className="flex flex-wrap items-center gap-2 rounded-xl border px-3 py-1.5"
+                      style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
+                    >
+                      <Calendar className="h-3.5 w-3.5 text-orange-400" />
+                      {usageGranularity === "day" && (
+                        <input
+                          type="date"
+                          value={selectedDate}
+                          max={todayIso}
+                          onChange={(event) => {
+                            if (event.target.value) setSelectedDate(event.target.value);
+                          }}
+                          aria-label="Choose date"
+                          className="cursor-pointer bg-transparent font-mono text-xs font-semibold outline-none"
+                        />
+                      )}
+                      {usageGranularity === "week" && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="date"
+                            value={rangeStart}
+                            max={rangeEnd}
+                            onChange={(event) => {
+                              if (event.target.value) setRangeStart(event.target.value);
+                            }}
+                            aria-label="Choose start date"
+                            className="cursor-pointer bg-transparent font-mono text-xs font-semibold outline-none"
+                          />
+                          <span className="text-xs solis-muted">–</span>
+                          <input
+                            type="date"
+                            value={rangeEnd}
+                            min={rangeStart}
+                            max={todayIso}
+                            onChange={(event) => {
+                              if (event.target.value) setRangeEnd(event.target.value);
+                            }}
+                            aria-label="Choose end date"
+                            className="cursor-pointer bg-transparent font-mono text-xs font-semibold outline-none"
+                          />
+                        </div>
+                      )}
+                      {usageGranularity === "month" && (
+                        <input
+                          type="month"
+                          value={selectedMonth}
+                          max={currentMonthIso}
+                          onChange={(event) => {
+                            if (event.target.value) setSelectedMonth(event.target.value);
+                          }}
+                          aria-label="Choose month"
+                          className="cursor-pointer bg-transparent font-mono text-xs font-semibold outline-none"
+                        />
+                      )}
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleStepDate(1)}
+                      disabled={!canStepForward}
+                      aria-label={`Next ${usageGranularity}`}
+                      className="grid h-9 w-9 cursor-pointer place-items-center rounded-xl border solis-muted transition hover:border-orange-500/50 hover:text-orange-400 disabled:cursor-not-allowed disabled:opacity-40"
+                      style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+
+                    {usageGranularity === "day" && selectedDate !== todayIso && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDate(todayIso)}
+                        className="cursor-pointer rounded-lg border border-orange-500/35 bg-orange-500/10 px-2.5 py-1.5 text-[10px] font-bold text-orange-400 transition hover:bg-orange-500/20"
+                      >
+                        Today
+                      </button>
+                    )}
                   </div>
-                  <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[10px] font-bold ${realtime.firebaseConnected ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-400" : "border-amber-500/35 bg-amber-500/10 text-amber-400"}`}>
-                    <span className={`h-1.5 w-1.5 rounded-full ${realtime.firebaseConnected ? "bg-emerald-400" : "bg-amber-400"}`} />
-                    {realtime.firebaseConnected ? "DEVICE ONLINE • LIVE" : "LAST SYNCED READING"}
-                  </span>
+
+                  {/* Control 2: Day / Week / Month Selector */}
+                  <div
+                    className="inline-flex items-center rounded-xl border p-1"
+                    style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
+                    role="group"
+                    aria-label="Usage timeframe granularity"
+                  >
+                    {(
+                      [
+                        { id: "day", label: "Day" },
+                        { id: "week", label: "Week" },
+                        { id: "month", label: "Month" },
+                      ] as const
+                    ).map(({ id, label }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setUsageGranularity(id)}
+                        className={`cursor-pointer rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+                          usageGranularity === id
+                            ? "bg-orange-500 text-white shadow-sm"
+                            : "solis-muted hover:text-[var(--solis-text)]"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
+                {/* Usage Stat Cards under the Date & Granularity Controls */}
                 <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
                   {[
                     {
-                      label: "Daily Yield",
-                      value: `${syncedDailyYieldKwh.toFixed(2)} kWh`,
+                      label: `${yieldPeriodPrefix} Yield`,
+                      value: `${usageDataset.totals.yieldKwh.toFixed(2)} kWh`,
                       sub: `Live PV ${liveSolarKw.toFixed(2)} kW`,
                       icon: Sun,
                       accent: "border-amber-500/30 bg-amber-500/10 text-amber-400",
                     },
                     {
                       label: "Consumption",
-                      value: `${syncedConsumptionKwh.toFixed(2)} kWh`,
+                      value: `${usageDataset.totals.consumptionKwh.toFixed(2)} kWh`,
                       sub: `Home load ${liveLoadKw.toFixed(2)} kW`,
                       icon: Zap,
                       accent: "border-cyan-500/30 bg-cyan-500/10 text-cyan-400",
                     },
                     {
                       label: "Charge",
-                      value: `${syncedChargeKwh.toFixed(2)} kWh`,
+                      value: `${usageDataset.totals.chargeKwh.toFixed(2)} kWh`,
                       sub: `Battery ${liveBatteryPct.toFixed(0)}% • +${liveChargeKw.toFixed(2)} kW`,
                       icon: BatteryCharging,
                       accent: "border-emerald-500/30 bg-emerald-500/10 text-emerald-400",
                     },
                     {
                       label: "Discharge",
-                      value: `${syncedDischargeKwh.toFixed(2)} kWh`,
-                      sub: `Out ${liveDischargeKw.toFixed(2)} kW • Min ${liveMinGuardrail.toFixed(0)}%`,
+                      value: `${usageDataset.totals.dischargeKwh.toFixed(2)} kWh`,
+                      sub: `Out ${liveDischargeKw.toFixed(2)} kW • SOC ${liveBatteryPct.toFixed(0)}%`,
                       icon: BatteryLow,
                       accent: "border-violet-500/30 bg-violet-500/10 text-violet-400",
                     },
                     {
                       label: "Import",
-                      value: `${syncedImportKwh.toFixed(2)} kWh`,
+                      value: `${usageDataset.totals.importKwh.toFixed(2)} kWh`,
                       sub: `Grid / P2P in ${liveImportKw.toFixed(2)} kW`,
                       icon: ArrowDownLeft,
                       accent: "border-rose-500/30 bg-rose-500/10 text-rose-400",
                     },
                     {
                       label: "Export",
-                      value: `${syncedExportKwh.toFixed(2)} kWh`,
+                      value: `${usageDataset.totals.exportKwh.toFixed(2)} kWh`,
                       sub: `P2P / Grid out ${liveExportKw.toFixed(2)} kW`,
                       icon: ArrowUpRight,
                       accent: "border-teal-500/30 bg-teal-500/10 text-teal-400",
@@ -498,61 +762,61 @@ export default function DashboardPage() {
                 </div>
               </section>
 
-              {/* Personal Daily Profile & Quick Controls */}
-              <div className="grid items-start gap-4 xl:grid-cols-12">
-                <div className="xl:col-span-8">
-                  <HouseDailyBreakdown
-                    grid={realtime.grid}
-                    houses={realtime.houses}
-                    trade={realtime.activeTrade}
-                    selectedNodeId={residentNodeId}
-                    firebaseConnected={realtime.firebaseConnected}
-                  />
-                </div>
-                <div className="space-y-3 xl:col-span-4">
-                  <section className="solis-card p-4">
-                    <h3 className="text-sm font-bold">Your Home Quick Actions</h3>
-                    <p className="mt-1.5 text-[10px] leading-5 solis-muted">
-                      Test a 24-hour energy day with your own solar profile, audit your electricity bill, or talk live with the Urdu/English assistant.
-                    </p>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => goToView("simulator")}
-                        className="flex cursor-pointer items-center gap-2 rounded-lg bg-orange-500 px-3 py-2 text-[10px] font-bold text-white transition hover:bg-orange-400"
-                      >
-                        <Play className="h-3.5 w-3.5" />Try it Yourself
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setBillOpen(true)}
-                        className="cursor-pointer rounded-lg border px-3 py-2 text-[10px] font-semibold transition hover:border-cyan-500/40 hover:text-cyan-400"
-                        style={{ borderColor: "var(--solis-border)" }}
-                      >
-                        Scan a Bill
-                      </button>
-                    </div>
-                  </section>
+              {/* 3. Full-Fledged Chart Analysis Multi-Series Line Graph */}
+              <ChartAnalysisPanel
+                dataset={usageDataset}
+                granularity={usageGranularity}
+                houseName={residentDisplayName}
+              />
 
-                  <button
-                    type="button"
-                    onClick={() => goToView("assistant")}
-                    className="solis-card flex w-full cursor-pointer items-center gap-3 p-4 text-left transition hover:border-emerald-500/40"
-                  >
-                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-emerald-500/10 text-emerald-500">
-                      <Mic className="h-4 w-4" />
+              {/* 4. Quick Action Buttons: Try it Yourself & Talk to Assistant */}
+              <section className="grid gap-3 md:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => goToView("simulator")}
+                  className="solis-card group flex w-full cursor-pointer items-center justify-between gap-4 p-4 text-left transition hover:border-orange-500/50"
+                >
+                  <div className="flex items-center gap-3.5">
+                    <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-orange-500/15 text-orange-400 transition group-hover:scale-105">
+                      <Play className="h-5 w-5" />
                     </span>
-                    <span>
-                      <b className="block text-xs">Talk to Assistant</b>
-                      <span className="mt-1 block text-[10px] solis-muted">
-                        Live Urdu &amp; English voice call to manage household guardrails.
+                    <div>
+                      <b className="block text-sm font-bold">Try it Yourself</b>
+                      <span className="mt-0.5 block text-[11px] solis-muted">
+                        Run a 24-hour energy day simulation and configure your household AI guardrails.
                       </span>
-                    </span>
-                  </button>
-                </div>
-              </div>
+                    </div>
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-orange-500 px-3 py-2 text-[10px] font-bold text-white transition group-hover:bg-orange-400">
+                    <span>Launch</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </span>
+                </button>
 
-              {/* 3. Synced Bill Moved to the Bottom of the Dashboard */}
+                <button
+                  type="button"
+                  onClick={() => goToView("assistant")}
+                  className="solis-card group flex w-full cursor-pointer items-center justify-between gap-4 p-4 text-left transition hover:border-emerald-500/50"
+                >
+                  <div className="flex items-center gap-3.5">
+                    <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-emerald-500/15 text-emerald-400 transition group-hover:scale-105">
+                      <Mic className="h-5 w-5" />
+                    </span>
+                    <div>
+                      <b className="block text-sm font-bold">Talk to Assistant</b>
+                      <span className="mt-0.5 block text-[11px] solis-muted">
+                        Live Urdu &amp; English voice call to ask about your energy usage or update settings.
+                      </span>
+                    </div>
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-[10px] font-bold text-emerald-400 transition group-hover:bg-emerald-500/25">
+                    <span>Start Call</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </span>
+                </button>
+              </section>
+
+              {/* 5. Bill Sync Details Under Quick Actions */}
               {syncedBillBanner || (
                 <section
                   className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed p-4"
@@ -565,7 +829,7 @@ export default function DashboardPage() {
                     <div>
                       <p className="text-xs font-bold">No Electricity Bill Synced Yet</p>
                       <p className="mt-0.5 text-[10px] solis-muted">
-                        Scan your PESCO or LESCO bill and click Sync Bill to Dashboard to display your full monthly tariff and savings breakdown here.
+                        Scan your PESCO or LESCO bill and click Sync Bill to Dashboard to personalize your home name and view your monthly tariff &amp; savings breakdown here.
                       </p>
                     </div>
                   </div>
@@ -615,12 +879,14 @@ export default function DashboardPage() {
                 firebaseConnected={realtime.firebaseConnected}
                 onSelectNode={selectNeighborhoodNode}
                 onZoomLevelChange={setZoomLevel}
+                houseNameOverrides={houseNameOverrides}
               />
               <SocietyNodeTable
                 grid={realtime.grid}
                 houses={realtime.houses}
                 firebaseConnected={realtime.firebaseConnected}
                 onInspect={inspectNode}
+                houseNameOverrides={houseNameOverrides}
               />
             </div>
           )}
@@ -633,6 +899,19 @@ export default function DashboardPage() {
                 digitalTwinProfile={activeDigitalTwinProfile}
                 onDigitalTwinProfileChange={setDigitalTwinProfile}
                 pauseRequested={guidedTourActive || billOpen || voiceBusy}
+                houseName={residentDisplayName}
+                guardrails={{
+                  minBatteryGuardrail:
+                    syncedBill?.audit.recommended_guardrails.min_battery_guardrail ??
+                    realtime.houses.house_a.min_battery_guardrail,
+                  maxBuyPricePkr:
+                    syncedBill?.audit.recommended_guardrails.max_buy_price_pkr ??
+                    realtime.houses.house_b.max_buy_price_pkr,
+                  masjidDonationKwh: realtime.houses.house_a.masjid_donation_kwh,
+                  sourceLabel: syncedBill
+                    ? `Synced AI guardrails from ${syncedBill.audit.utility_provider} bill (${syncedBill.audit.billing_month})`
+                    : "Synced from live household inverter & agent settings",
+                }}
               />
             </div>
           )}
@@ -687,7 +966,7 @@ export default function DashboardPage() {
                         </ul>
                       ) : <p className="mt-2 text-[9px] solis-muted">No grid incidents have been ticketed.</p>}
                     </div>
-                    <div className="mt-3"><StakeholderCards houses={realtime.houses} trade={realtime.activeTrade} /></div>
+                    <div className="mt-3"><StakeholderCards houses={realtime.houses} trade={realtime.activeTrade} houseNameOverrides={houseNameOverrides} /></div>
                   </section>
                 </div>
               </>
@@ -695,7 +974,7 @@ export default function DashboardPage() {
               <div className="mx-auto max-w-5xl">
                 <AgentReasoningTerminal
                   logs={residentLogs}
-                  title={`My Transaction History • ${residentHouse.name}`}
+                  title={`My Transaction History • ${residentDisplayName}`}
                   subtitle="Showing only trades, donations, bill audits, and assistant actions carried out by your household"
                   showAgentFilters={false}
                   emptyMessage="No personal transactions yet. Your P2P energy sales, purchases, donations, and guardrail updates will appear here."
@@ -732,7 +1011,13 @@ export default function DashboardPage() {
             </section>
           )}
 
-          {isResident && view === "assistant" && <VoiceCommandBar notify={notify} onBusyChange={setVoiceBusy} />}
+          {isResident && view === "assistant" && (
+            <VoiceCommandBar
+              notify={notify}
+              houseName={residentDisplayName}
+              onBusyChange={setVoiceBusy}
+            />
+          )}
         </main>
       </div>
       {view !== "bill-audit" && <BillScannerModal open={billOpen} onClose={() => setBillOpen(false)} notify={notify} onAuditComplete={handleBillAuditComplete} onSynced={handleBillSynced} />}

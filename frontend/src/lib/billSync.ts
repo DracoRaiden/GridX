@@ -96,3 +96,81 @@ export function useSyncedBill(): SyncedBillRecord | null {
     getSyncedBillServerSnapshot
   );
 }
+
+export interface ParsedBillIdentity {
+  displayName: string;
+  locationDetail: string | null;
+  fullName: string;
+  isFromBill: boolean;
+}
+
+const DEFAULT_HOUSE_NAMES = new Set([
+  "house 14-a",
+  "house 14-a (solar villa)",
+  "plaza shop 4-b",
+  "plaza shop 4-b (workshop)",
+]);
+
+export function parseConsumerName(raw?: string | null): {
+  displayName: string;
+  locationDetail: string | null;
+} | null {
+  const cleaned = (raw || "").trim();
+  if (!cleaned) return null;
+  const parenMatch = cleaned.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+  if (parenMatch) {
+    const primary = parenMatch[1].trim();
+    const detail = parenMatch[2].trim();
+    if (primary) {
+      return { displayName: primary, locationDetail: detail || null };
+    }
+  }
+  return { displayName: cleaned, locationDetail: null };
+}
+
+export function resolveHouseIdentity(
+  nodeId: "house_a" | "house_b",
+  syncedBill: SyncedBillRecord | null,
+  fallbackHouseName?: string | null
+): ParsedBillIdentity {
+  const isHouseA = nodeId === "house_a";
+  const audit = syncedBill?.audit;
+  const billTargetsNode =
+    audit != null &&
+    ((audit.target_house === "house_b" ||
+      (audit.role === "CONSUMER" && (audit.exported_solar_kwh ?? 0) <= 0))
+      ? nodeId === "house_b"
+      : nodeId === "house_a");
+
+  if (billTargetsNode && audit?.consumer_name?.trim()) {
+    const parsed = parseConsumerName(audit.consumer_name);
+    if (parsed) {
+      return {
+        displayName: parsed.displayName,
+        locationDetail: parsed.locationDetail,
+        fullName: audit.consumer_name.trim(),
+        isFromBill: true,
+      };
+    }
+  }
+
+  const fbTrimmed = (fallbackHouseName || "").trim();
+  if (fbTrimmed && !DEFAULT_HOUSE_NAMES.has(fbTrimmed.toLowerCase())) {
+    const parsed = parseConsumerName(fbTrimmed);
+    if (parsed) {
+      return {
+        displayName: parsed.displayName,
+        locationDetail: parsed.locationDetail,
+        fullName: fbTrimmed,
+        isFromBill: true,
+      };
+    }
+  }
+
+  return {
+    displayName: isHouseA ? "House 14-A" : "Plaza Shop 4-B",
+    locationDetail: isHouseA ? "Solar Villa" : "Workshop",
+    fullName: isHouseA ? "House 14-A (Solar Villa)" : "Plaza Shop 4-B (Workshop)",
+    isFromBill: false,
+  };
+}

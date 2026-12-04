@@ -86,6 +86,16 @@ export function checkHealth(): Promise<HealthResponse> {
   return requestJson<HealthResponse>("/health", { method: "GET" });
 }
 
+export interface LiveStateResponse {
+  status: string;
+  firebase_connected: boolean;
+  state: FirebaseRootState;
+}
+
+export function fetchLiveState(signal?: AbortSignal): Promise<LiveStateResponse> {
+  return requestJson<LiveStateResponse>("/api/state", { method: "GET", signal });
+}
+
 export function getCurrentWeather(location: WeatherLocation, signal?: AbortSignal): Promise<WeatherResponse> {
   const params = new URLSearchParams({ location });
   return requestJson<WeatherResponse>(`/api/weather?${params.toString()}`, {

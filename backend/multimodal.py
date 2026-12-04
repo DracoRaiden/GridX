@@ -807,14 +807,14 @@ def scan_and_audit_bill(
             f"and digital twin use={daily_consumption_kwh:.1f} kWh/day."
         )
 
-    # Step C: Live Firebase Integration (update guardrails + append exactly ONE log)
-    firebase_mgr.update_guardrails(
-        target_house,
-        {
-            **applied_guardrails,
-            "digital_twin_profile": digital_twin_profile,
-        },
-    )
+    # Step C: Live Firebase Integration (update guardrails + house name + append exactly ONE log)
+    house_updates: Dict[str, Any] = {
+        **applied_guardrails,
+        "digital_twin_profile": digital_twin_profile,
+    }
+    if consumer_name and consumer_name.strip():
+        house_updates["name"] = consumer_name.strip()
+    firebase_mgr.update_guardrails(target_house, house_updates)
     firebase_mgr.append_log(sim_time, "BILL_AUDITOR", "AUTO_CONFIGURE", log_msg)
 
     response_model = BillAuditResponse(
