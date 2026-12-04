@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Activity, ChevronDown, CloudSun, Database, Moon, Pause, Play, RotateCcw, ScanLine, StepForward, Sun, UserRound } from "lucide-react";
 import { checkHealth, getCurrentWeather, resetSim, tickSim } from "@/lib/api";
-import { WEATHER_LOCATIONS, type GridState, type WeatherLocation, type WeatherResponse } from "@/types/grid";
+import { WEATHER_LOCATIONS, type BillAuditResponse, type GridState, type WeatherLocation, type WeatherResponse } from "@/types/grid";
 import BillScannerModal from "./BillScannerModal";
 import WeatherPill from "./WeatherPill";
 
@@ -18,6 +18,7 @@ interface Props {
   roleLabel: string;
   weatherLocation: WeatherLocation;
   onWeatherLocationChange: (location: WeatherLocation) => void;
+  onBillSynced?: (audit: BillAuditResponse) => void;
 }
 
 export default function TopControlBar({
@@ -30,6 +31,7 @@ export default function TopControlBar({
   roleLabel,
   weatherLocation,
   onWeatherLocationChange,
+  onBillSynced,
 }: Props) {
   const [apiStatus, setApiStatus] = useState<"checking" | "online" | "offline">("checking");
   const [weather, setWeather] = useState<WeatherResponse | null>(null);
@@ -128,9 +130,9 @@ export default function TopControlBar({
             <button onClick={runTick} disabled={tickLoading} className="grid h-8 w-8 place-items-center rounded-lg text-cyan-500 hover:bg-cyan-500/10" title="Step +30 minutes"><StepForward className={`h-3.5 w-3.5 ${tickLoading ? "animate-pulse" : ""}`} /></button>
             <button onClick={() => setAutoPlay(value => !value)} className={`flex h-8 items-center gap-1 rounded-lg px-2 text-[10px] font-bold ${autoPlay ? "bg-orange-500 text-white" : "solis-muted hover:bg-orange-500/10 hover:text-orange-500"}`} title="Auto-play">{autoPlay ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}<span className="hidden sm:inline">{autoPlay ? "Pause" : "Auto"}</span></button>
           </div>}
-          <Link href="/dashboard?view=simulator" className="flex h-9 items-center gap-1.5 rounded-lg border border-orange-500/30 px-2.5 text-[10px] font-semibold text-orange-500 hover:bg-orange-500/10"><Play className="h-3.5 w-3.5" /><span className="hidden sm:inline">Day Demo</span></Link>
-          <button onClick={() => setBillOpen(true)} className="flex h-9 items-center gap-1.5 rounded-lg border border-orange-500/30 px-2.5 text-[10px] font-semibold text-orange-500 hover:bg-orange-500/10"><ScanLine className="h-3.5 w-3.5" /><span className="hidden sm:inline">Scan Bill</span></button>
-          <Link href="/voice-agent" className="flex h-9 items-center gap-1.5 rounded-lg border border-emerald-500/30 px-2.5 text-[10px] font-semibold text-emerald-500 hover:bg-emerald-500/10"><Activity className="h-3.5 w-3.5" /><span className="hidden sm:inline">Urdu Voice</span></Link>
+          <Link href="/dashboard?view=simulator" className="flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-orange-500/30 px-2.5 text-[10px] font-semibold text-orange-500 hover:bg-orange-500/10"><Play className="h-3.5 w-3.5" /><span className="hidden sm:inline">Day Demo</span></Link>
+          <button type="button" onClick={() => setBillOpen(true)} className="flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-orange-500/30 px-2.5 text-[10px] font-semibold text-orange-500 transition hover:border-orange-400 hover:bg-orange-500/15"><ScanLine className="h-3.5 w-3.5" /><span className="hidden sm:inline">Scan Bill</span></button>
+          <Link href="/voice-agent" className="flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-500/30 px-2.5 text-[10px] font-semibold text-emerald-500 hover:bg-emerald-500/10"><Activity className="h-3.5 w-3.5" /><span className="hidden sm:inline">Urdu Voice</span></Link>
           <button
             onClick={cycleWeatherLocation}
             className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[9px] font-semibold ${weatherIsLive ? "border-emerald-500/30 text-emerald-500" : "border-amber-500/30 text-amber-500"}`}
@@ -148,7 +150,7 @@ export default function TopControlBar({
           <Link href="/" className="flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[9px] font-semibold solis-muted hover:border-orange-500/40 hover:text-orange-500" title="Change demo role"><UserRound className="h-3.5 w-3.5" /><span className="hidden xl:inline">{roleLabel}</span><ChevronDown className="hidden h-3 w-3 xl:block" /></Link>
         </div>
       </header>
-      <BillScannerModal open={billOpen} onClose={() => setBillOpen(false)} notify={notify} />
+      <BillScannerModal open={billOpen} onClose={() => setBillOpen(false)} notify={notify} onSynced={onBillSynced} />
     </>
   );
 }

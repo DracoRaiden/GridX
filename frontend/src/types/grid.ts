@@ -239,6 +239,16 @@ export interface BillAuditResponse {
   estimated_echogrid_monthly_savings_pkr: number;
   recommended_guardrails: RecommendedGuardrails;
   summary: string;
+  role?: HouseRole;
+  consumer_name?: string;
+  monthly_units_kwh?: number;
+  peak_tariff_pkr?: number;
+  current_net_billing_income_pkr?: number | null;
+  echogrid_projected_income_pkr?: number | null;
+  current_grid_cost_pkr?: number | null;
+  echogrid_projected_cost_pkr?: number | null;
+  monthly_net_gain_pkr?: number;
+  target_house?: string;
 }
 
 export interface VoiceCommandResponse {

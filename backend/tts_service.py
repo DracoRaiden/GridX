@@ -1,9 +1,9 @@
 """Zero-Key Neural Text-to-Speech Service for Echo-Grid (Urdu & English).
 
-Synthesizes short, natural spoken replies using:
+Synthesizes short, clear male spoken replies using:
 1. Primary: Microsoft Edge Neural TTS (`edge-tts`)
-   - Urdu (`lang="ur"`): `ur-PK-UzmaNeural`
-   - English (`lang="en"`): `en-US-AriaNeural`
+   - Urdu (`lang="ur"`): `ur-IN-SalmanNeural` (clear male Urdu; fallback `ur-PK-AsadNeural`)
+   - English (`lang="en"`): `en-US-GuyNeural` (clear male English; fallback `en-US-AndrewNeural`)
 2. Fallback: Google Translate TTS (`gTTS`)
 3. Graceful degradation: returns `tts_provider="browser-fallback"` (never raises)
    if `ENABLE_TTS=false` or both providers fail/time out.
@@ -41,8 +41,13 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 EDGE_TTS_VOICES: Dict[str, str] = {
-    "ur": "ur-PK-UzmaNeural",
-    "en": "en-US-AriaNeural",
+    "ur": "ur-IN-SalmanNeural",
+    "en": "en-US-GuyNeural",
+}
+
+EDGE_TTS_VOICE_FALLBACKS: Dict[str, Tuple[str, ...]] = {
+    "ur": ("ur-IN-SalmanNeural", "ur-PK-AsadNeural"),
+    "en": ("en-US-GuyNeural", "en-US-AndrewNeural"),
 }
 
 AUDIO_MIME_TYPE: str = "audio/mpeg"
@@ -175,7 +180,7 @@ def _run_with_thread_timeout(
 async def _edge_tts_stream_bytes(text: str, voice: str) -> bytes:
     if edge_tts is None:
         raise RuntimeError("edge-tts package is not installed")
-    communicator = edge_tts.Communicate(text=text, voice=voice)
+    communicator = edge_tts.Communicate(text=text, voice=voice, rate="+0%", pitch="+0Hz")
     chunks: list[bytes] = []
     async for chunk in communicator.stream():
         if chunk.get("type") == "audio" and chunk.get("data"):
@@ -187,12 +192,26 @@ def _synthesize_edge_tts(text: str, lang: str, timeout_sec: float = EDGE_TTS_TIM
     """Run edge-tts safely inside an isolated thread + fresh asyncio event loop."""
     if edge_tts is None:
         return None
-    voice = EDGE_TTS_VOICES.get(lang, EDGE_TTS_VOICES["en"])
+    voices = EDGE_TTS_VOICE_FALLBACKS.get(lang, (EDGE_TTS_VOICES.get(lang, EDGE_TTS_VOICES["en"]),))
 
     def _run_loop() -> bytes:
+        async def _try_voices() -> bytes:
+            last_error: Optional[Exception] = None
+            for voice in voices:
+                try:
+                    audio = await _edge_tts_stream_bytes(text, voice)
+                    if len(audio) >= MIN_VALID_MP3_BYTES:
+                        return audio
+                except Exception as exc:
+                    last_error = exc
+                    logger.debug("edge-tts voice '%s' failed (%s): %s", voice, type(exc).__name__, exc)
+            if last_error is not None:
+                raise last_error
+            return b""
+
         return asyncio.run(
             asyncio.wait_for(
-                _edge_tts_stream_bytes(text, voice),
+                _try_voices(),
                 timeout=max(0.5, timeout_sec - 0.15),
             )
         )

@@ -67,7 +67,25 @@ function speakWithBrowserFallback(
 
   try {
     const utterance = new SpeechSynthesisUtterance(textToSpeak);
-    utterance.lang = res.reply_language === "ur" ? "ur-PK" : "en-US";
+    const targetLang = res.reply_language === "ur" ? "ur-PK" : "en-US";
+    utterance.lang = targetLang;
+    utterance.rate = 0.98;
+    utterance.pitch = 0.95;
+
+    const voices = window.speechSynthesis.getVoices?.() || [];
+    if (voices.length > 0) {
+      const langPrefix = res.reply_language === "ur" ? "ur" : "en";
+      const matchingLang = voices.filter((v) => v.lang.toLowerCase().startsWith(langPrefix));
+      const maleVoice = matchingLang.find((v) =>
+        /\b(male|david|guy|andrew|mark|daniel|george|james|salman|asad|ravi|hemant)\b/i.test(v.name)
+      );
+      if (maleVoice) {
+        utterance.voice = maleVoice;
+      } else if (matchingLang[0]) {
+        utterance.voice = matchingLang[0];
+      }
+    }
+
     utterance.onstart = () => {
       if (token === playbackToken) {
         callbacks?.onStart?.();
