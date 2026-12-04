@@ -49,30 +49,19 @@ export default function SocietyNodeTable({ grid, houses, firebaseConnected, onIn
       <div className="overflow-x-auto">
         <table className="w-full min-w-[900px] text-left text-[10px]">
           <thead className="solis-muted"><tr>{["Status","Node Name & ID","Weather","Live PV / Load (kW)","Battery","Daily P2P / Savings","Operation"].map(column => <th key={column} className="px-4 py-3 font-semibold">{column}</th>)}</tr></thead>
-          <tbody>
-            {showFeederAlarmRow && (
-              <tr key="feeder-kunda-alarm" className="border-t bg-red-500/[.06] transition hover:bg-red-500/[.1]" style={{ borderColor: "var(--solis-border)" }}>
-                <td className="px-4 py-3"><span title={kundaTooltip} className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 px-2 py-1 text-[8px] font-bold text-red-500 alert-pulse"><i className="h-1.5 w-1.5 rounded-full bg-red-500" />ALARM</span></td>
-                <td className="px-4 py-3"><b>Sector C Feeder / Transformer</b><span className="ml-2 solis-muted">SEC-XFMR-C</span><span title={kundaTooltip} className="ml-2 inline-flex items-center gap-1 rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[8px] font-semibold text-red-500"><AlertTriangle className="h-2.5 w-2.5" />{leakSummary}</span><p className="mt-0.5 text-[8px] solis-muted">Distribution Bus • LIVE SYNC{grid.kunda_alert.explanation ? ` • ${grid.kunda_alert.explanation}` : ""}</p></td>
-                <td className="px-4 py-3 solis-muted">{weatherFor(grid)}</td>
-                <td className="px-4 py-3 font-mono"><span className="text-red-500">+{grid.kunda_alert.leak_kw.toFixed(1)} kW leak</span> / {grid.transformer_load_pct.toFixed(1)}%</td>
-                <td className="px-4 py-3 font-mono text-red-500">ISOLATED</td>
-                <td className="px-4 py-3 font-mono text-red-500">P2P Halted</td>
-                <td className="px-4 py-3"><button onClick={() => onInspect("house_a")} className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 px-2.5 py-1.5 font-semibold text-red-500 hover:bg-red-500/10"><ZoomIn className="h-3 w-3" />Inspect &amp; Zoom</button></td>
-              </tr>
-            )}
-            {filtered.map(node => {
+          <tbody>{filtered.map(node => {
             const alarm = isAlarm(node.id);
             const online = node.source === "NEIGHBOR SYNC" || firebaseConnected;
-            return <tr key={node.id} className={`border-t transition ${alarm ? "bg-red-500/[.06] hover:bg-red-500/[.1]" : "hover:bg-orange-500/[.035]"}`} style={{ borderColor: "var(--solis-border)" }}>
-              <td className="px-4 py-3"><span title={alarm ? kundaTooltip : undefined} className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[8px] font-bold ${alarm ? "bg-red-500/15 text-red-500 alert-pulse" : online ? "bg-emerald-500/10 text-emerald-500" : "bg-slate-500/10 solis-muted"}`}><i className={`h-1.5 w-1.5 rounded-full ${alarm ? "bg-red-500" : online ? "bg-emerald-500" : "bg-slate-400"}`} />{alarm ? "ALARM" : online ? "ONLINE" : "STANDBY"}</span></td>
-              <td className="px-4 py-3"><b>{node.name}</b><span className="ml-2 solis-muted">{node.nodeId}</span>{alarm && <span title={kundaTooltip} className="ml-2 inline-flex items-center gap-1 rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[8px] font-semibold text-red-500"><AlertTriangle className="h-2.5 w-2.5" />{leakSummary}</span>}<p className="mt-0.5 text-[8px] solis-muted">{node.subtitle} • {node.source}</p></td>
+            return <tr key={node.id} className="border-t transition hover:bg-orange-500/[.035]" style={{ borderColor: "var(--solis-border)" }}>
+              <td className="px-4 py-3"><span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[8px] font-bold ${alarm ? "bg-red-500/10 text-red-500" : online ? "bg-emerald-500/10 text-emerald-500" : "bg-slate-500/10 solis-muted"}`}><i className={`h-1.5 w-1.5 rounded-full ${alarm ? "bg-red-500" : online ? "bg-emerald-500" : "bg-slate-400"}`} />{alarm ? "ALARM" : online ? "ONLINE" : "STANDBY"}</span></td>
+              <td className="px-4 py-3"><b>{node.name}</b><span className="ml-2 solis-muted">{node.nodeId}</span><p className="mt-0.5 text-[8px] solis-muted">{node.subtitle} • {node.source}</p></td>
               <td className="px-4 py-3 solis-muted">{weatherFor(grid)}</td><td className="px-4 py-3 font-mono"><span className="text-orange-500">{node.solarKw.toFixed(2)}</span> / {node.loadKw.toFixed(2)}</td><td className="px-4 py-3 font-mono">{node.batteryPct.toFixed(0)}%</td><td className="px-4 py-3 font-mono text-emerald-500">Rs. {node.dailyValuePkr.toFixed(0)}</td>
               <td className="px-4 py-3"><button onClick={() => onInspect(node.id)} className="inline-flex items-center gap-1 rounded-lg border border-orange-500/40 px-2.5 py-1.5 font-semibold text-orange-500 hover:bg-orange-500/10"><ZoomIn className="h-3 w-3" />Inspect &amp; Zoom</button></td>
             </tr>;
-          })}{filtered.length === 0 && !showFeederAlarmRow && <tr><td colSpan={7} className="px-4 py-10 text-center solis-muted">No nodes match these filters.</td></tr>}</tbody>
+          })}{filtered.length === 0 && <tr><td colSpan={7} className="px-4 py-10 text-center solis-muted">No nodes match these filters.</td></tr>}</tbody>
         </table>
       </div>
+      <p className="border-t px-4 py-3 text-[9px] leading-4 solis-muted" style={{ borderColor: "var(--solis-border)" }}>* Daily consumption and returned energy are rough projections from the latest available kW reading (load × 24h; positive PV surplus × 12 daylight hours). They remain visible to the operator while a node is offline, but are not meter-verified totals.</p>
     </section>
   );
 }

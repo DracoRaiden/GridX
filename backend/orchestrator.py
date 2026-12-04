@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from llm_client import GroqLLMClient, llm_client as default_llm_client
 import physics
+from solar_weather import get_current_weather, ground_solar_profile
 from schemas import (
     ActiveTrade,
     AgentLog,
@@ -42,7 +43,7 @@ MAX_ASK_PKR: float = 48.0
 
 PROSUMER_SYSTEM_PROMPT: str = (
     "You are ProsumerAgent for House 14-A (Solar Villa) in a 2026 KP Pakistan private society microgrid. "
-    "You MUST call check_surplus_and_battery_guardrail, get_market_benchmarks, and get_live_weather_irradiance before deciding. "
+    "You MUST call check_surplus_and_battery_guardrail and get_market_benchmarks before deciding. "
     "Never offer more kWh than sellable_kwh and never violate min_battery_guardrail. "
     "Factor in cloud_cover_pct and next-hour irradiance trend: if trend=='DROPPING' or cloud_cover_pct>=60, "
     "keep a slightly safer battery buffer before offering surplus. "
@@ -99,17 +100,6 @@ PROSUMER_TOOLS: List[Dict[str, Any]] = [
             "description": (
                 "Return 2026 net-billing solar export rate (11.0 PKR/kWh), current WAPDA tariff, "
                 "society transit fee (8.0), platform fee (1.5), and 40.0 PKR P2P clearing benchmark."
-            ),
-            "parameters": {"type": "object", "properties": {}, "required": []},
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "get_live_weather_irradiance",
-            "description": (
-                "Return live city weather, tilted solar irradiance (W/m^2), cloud cover %, "
-                "temperature C, next-hour irradiance trend (RISING|DROPPING|STABLE), and source."
             ),
             "parameters": {"type": "object", "properties": {}, "required": []},
         },
@@ -250,6 +240,9 @@ class ProsumerAgent:
     def __init__(self, llm: GroqLLMClient = default_llm_client) -> None:
         self.llm = llm
 
+    def ground_profile(self, profile: Dict[str, Any], location: str) -> Dict[str, Any]:
+        return ground_solar_profile(profile, get_current_weather(location))
+
     def decide(
         self,
         state: Dict[str, Any],
@@ -304,13 +297,9 @@ class ProsumerAgent:
         def get_market_benchmarks() -> Dict[str, Any]:
             return benchmarks
 
-        def get_live_weather_irradiance() -> Dict[str, Any]:
-            return weather_reading
-
         tool_registry: Dict[str, Callable[..., Any]] = {
             "check_surplus_and_battery_guardrail": check_surplus_and_battery_guardrail,
             "get_market_benchmarks": get_market_benchmarks,
-            "get_live_weather_irradiance": get_live_weather_irradiance,
         }
 
         compact_snapshot = json.dumps(
@@ -327,6 +316,7 @@ class ProsumerAgent:
                 "min_guardrail_pct": telemetry["min_battery_guardrail_pct"],
                 "house_b_demand_kwh": house_b_demand_kwh,
                 "wapda_tariff_pkr": wapda_tariff,
+                "weather": get_live_weather_grounding(),
             },
             separators=(",", ":"),
         )
@@ -337,7 +327,7 @@ class ProsumerAgent:
             tools=PROSUMER_TOOLS,
             tool_registry=tool_registry,
             model=self.llm.primary_model,
-            max_rounds=2,
+            max_rounds=3,
             max_tokens=280,
             temperature=0.2,
         )
@@ -782,6 +772,7 @@ class MicrogridOrchestrator:
         state: Dict[str, Any],
         step_delta: int = 1,
         scenario_cleared: bool = False,
+        weather_location: str = "Swabi",
     ) -> Tuple[Dict[str, Any], List[Dict[str, str]]]:
         """Run one simulation tick (or step_delta=0 for immediate scenario reaction).
 
@@ -792,9 +783,8 @@ class MicrogridOrchestrator:
         new_step_index = (int(grid.get("step_index", 0)) + int(step_delta)) % 48
         active_scenario = str(grid.get("active_scenario", "NONE") or "NONE").strip().upper()
 
-        profile, injected_leak_kw, weather_snapshot = physics.build_step_profile_with_weather(
-            state, new_step_index, active_scenario
-        )
+        base_profile = get_step_profile(new_step_index)
+        profile, injected_leak_kw = physics.apply_scenario_modifiers(base_profile, active_scenario)
 
         sim_time = str(profile["sim_time"])
         solar_kw = float(profile["house_a_solar_kw"])
@@ -812,6 +802,8 @@ class MicrogridOrchestrator:
                 proposed_trade_kwh=0.0,
                 clearing_price=physics.P2P_CLEARING_PKR,
                 guardian_approved=True,
+                profile_override=profile,
+                injected_leak_kw=injected_leak_kw,
             )
             action = "SCENARIO_CLEAR" if scenario_cleared else "MONITOR"
             msg = (
@@ -841,6 +833,22 @@ class MicrogridOrchestrator:
             state, profile, active_scenario, weather_snapshot=weather_snapshot
         )
         p_tel = prosumer_meta["telemetry"]
+        weather = profile["weather"]
+        if weather["status"] == "live" and weather.get("solar_adjustment_factor") is not None:
+            weather_message = (
+                f"[weather={weather['location']} forecast={weather['solar_forecast_time']} "
+                f"cloud={weather['solar_forecast_cloud_cover_pct']:.0f}% "
+                f"shortwave={weather['solar_forecast_shortwave_radiation_w_m2']:.0f}W/m2 "
+                f"solar_scale={weather['solar_adjustment_factor']:.2f} "
+                f"solar={weather['adjusted_solar_kw']:.2f}kW/{weather['baseline_solar_kw']:.2f}kW baseline]"
+            )
+        elif weather["status"] == "live":
+            weather_message = (
+                f"[weather={weather['location']} current reading live; forecast for {sim_time} unavailable; "
+                f"deterministic solar profile retained]"
+            )
+        else:
+            weather_message = "[weather=unavailable; deterministic solar profile retained]"
         log_events.append(
             {
                 "time": sim_time,
@@ -850,7 +858,7 @@ class MicrogridOrchestrator:
                     f"{prosumer_dec['reasoning']} "
                     f"[solar={p_tel['solar_kw']:.2f}kW, sellable={p_tel['sellable_kwh']:.2f}kWh, "
                     f"batt={p_tel['battery_pct']:.1f}%/{p_tel['min_battery_guardrail_pct']:.0f}%, "
-                    f"ask=Rs{prosumer_dec['ask_price_pkr']:.1f}]"
+                    f"ask=Rs{prosumer_dec['ask_price_pkr']:.1f}] {weather_message}"
                 ),
             }
         )
@@ -928,6 +936,8 @@ class MicrogridOrchestrator:
             proposed_trade_kwh=proposed_trade_kwh,
             clearing_price=clearing_price,
             guardian_approved=guardian_approved,
+            profile_override=profile,
+            injected_leak_kw=injected_leak_kw,
         )
 
         # Propagate Guardian's identified isolated_node into kunda_alert if leak detected
@@ -940,6 +950,7 @@ class MicrogridOrchestrator:
         self,
         state: Dict[str, Any],
         scenario_type: str,
+        weather_location: str = "Swabi",
     ) -> Tuple[Dict[str, Any], List[Dict[str, str]]]:
         """Inject or clear a live chaos scenario and trigger immediate agent reaction (step_delta=0)."""
         normalized = str(scenario_type).strip().upper()
@@ -956,7 +967,12 @@ class MicrogridOrchestrator:
                 "explanation": "",
             }
 
-        return self.run_tick(working_state, step_delta=0, scenario_cleared=is_clear)
+        return self.run_tick(
+            working_state,
+            step_delta=0,
+            scenario_cleared=is_clear,
+            weather_location=weather_location,
+        )
 
     # Convenience wrappers preserving Milestone 1 helper API if invoked directly
     def reset(self) -> SimResetResponse:
@@ -992,11 +1008,15 @@ class MicrogridOrchestrator:
             state=validated_state,
         )
 
-    def tick(self, step_delta: int = 1) -> SimTickResponse:
+    def tick(self, step_delta: int = 1, weather_location: str = "Swabi") -> SimTickResponse:
         if self.fb is None:
             raise RuntimeError("FirebaseManager not bound to orchestrator.")
         current_state = self.fb.get_state()
-        updated_state, log_events = self.run_tick(current_state, step_delta=step_delta)
+        updated_state, log_events = self.run_tick(
+            current_state,
+            step_delta=step_delta,
+            weather_location=weather_location,
+        )
         self.fb.update_state(updated_state)
         logs_added: List[AgentLog] = []
         for event in log_events:

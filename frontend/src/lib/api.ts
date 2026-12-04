@@ -8,14 +8,43 @@ import type {
   SimResetResponse,
   SimTickResponse,
   VoiceCommandResponse,
-  WeatherSummaryResponse,
+  WeatherLocation,
+  WeatherResponse,
 } from "@/types/grid";
 
-const API_BASE_URL =
-  (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(
-    /\/+$/,
-    ""
-  );
+function resolveApiBaseUrl(raw?: string): string {
+  const trimmed = (raw || "").trim().replace(/^["']|["']$/g, "");
+  if (!trimmed) {
+    return "http://localhost:8000";
+  }
+  // Guard against accidentally pasted Markdown links like [https://real.onrender.com](https://...)
+  const mdMatch = trimmed.match(/^\[(https?:\/\/[^\]\s]+)\]\((https?:\/\/[^)\s]+)\)$/i);
+  const candidate = mdMatch ? mdMatch[1] : trimmed;
+  return candidate.replace(/\/+$/, "");
+}
+
+const API_BASE_URL = resolveApiBaseUrl(process.env.NEXT_PUBLIC_API_URL);
+
+function formatApiErrorDetail(status: number, path: string, rawText: string): string {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return `API ${status} on ${path}`;
+  }
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed) as { detail?: unknown };
+      if (typeof parsed.detail === "string" && parsed.detail.trim()) {
+        return parsed.detail.trim();
+      }
+    } catch {
+      // Fall through to plain text formatting
+    }
+  }
+  if (/^<!doctype\s+html|^<html/i.test(trimmed)) {
+    return `API ${status} on ${path} (${API_BASE_URL}): received HTML instead of FastAPI JSON. Verify NEXT_PUBLIC_API_URL points to the FastAPI backend.`;
+  }
+  return `API ${status} on ${path}: ${trimmed.slice(0, 240)}`;
+}
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
@@ -24,8 +53,8 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   if (!response.ok) {
-    const detail = await response.text().catch(() => response.statusText);
-    throw new Error(`API ${response.status} on ${path}: ${detail}`);
+    const rawDetail = await response.text().catch(() => response.statusText);
+    throw new Error(formatApiErrorDetail(response.status, path, rawDetail));
   }
 
   return (await response.json()) as T;
@@ -35,25 +64,21 @@ export function checkHealth(): Promise<HealthResponse> {
   return requestJson<HealthResponse>("/health", { method: "GET" });
 }
 
-export function getWeather(city?: CityId): Promise<WeatherSummaryResponse> {
-  const query = city ? `?city=${encodeURIComponent(city)}` : "";
-  return requestJson<WeatherSummaryResponse>(`/api/weather${query}`, {
+export function getCurrentWeather(location: WeatherLocation): Promise<WeatherResponse> {
+  const params = new URLSearchParams({ location });
+  return requestJson<WeatherResponse>(`/api/weather?${params.toString()}`, {
     method: "GET",
   });
 }
 
 export function setLocation(
   city: CityId,
-  useLiveWeather?: boolean
+  useLiveWeather: boolean,
 ): Promise<LocationResponse> {
-  const payload: { city: CityId; use_live_weather?: boolean } = { city };
-  if (typeof useLiveWeather === "boolean") {
-    payload.use_live_weather = useLiveWeather;
-  }
   return requestJson<LocationResponse>("/api/sim/location", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ city, use_live_weather: useLiveWeather }),
   });
 }
 
@@ -65,19 +90,19 @@ export function resetSim(): Promise<SimResetResponse> {
   });
 }
 
-export function tickSim(stepDelta = 1): Promise<SimTickResponse> {
+export function tickSim(stepDelta = 1, weatherLocation: WeatherLocation = "Swabi"): Promise<SimTickResponse> {
   return requestJson<SimTickResponse>("/api/sim/tick", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ step_delta: stepDelta }),
+    body: JSON.stringify({ step_delta: stepDelta, weather_location: weatherLocation }),
   });
 }
 
-export function triggerScenario(type: ScenarioType): Promise<ScenarioResponse> {
+export function triggerScenario(type: ScenarioType, weatherLocation: WeatherLocation = "Swabi"): Promise<ScenarioResponse> {
   return requestJson<ScenarioResponse>("/api/sim/scenario", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ type }),
+    body: JSON.stringify({ type, weather_location: weatherLocation }),
   });
 }
 

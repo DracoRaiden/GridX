@@ -14,6 +14,7 @@ interface Props {
   trade: ActiveTrade;
   selectedNodeId: string;
   zoomLevel: ZoomLevel;
+  firebaseConnected: boolean;
   onSelectNode: (id: string) => void;
   onZoomLevelChange: (level: ZoomLevel) => void;
 }
@@ -52,9 +53,12 @@ function Callout({ className, label, value, detail, color = "text-orange-500" }:
   return <div className={`absolute z-10 rounded-xl border px-3 py-2 shadow-lg backdrop-blur-md ${className}`} style={{ background: "color-mix(in srgb, var(--solis-panel) 88%, transparent)", borderColor: "var(--solis-border)" }}><p className="flex items-center gap-1.5 text-[9px] solis-muted"><span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} />{label}</p><p className={`mt-1 font-mono text-lg font-bold ${color}`}>{value}</p><p className="text-[9px] solis-muted">{detail}</p></div>;
 }
 
-export default function HouseMicrogridStage({ grid, houses, trade, selectedNodeId, zoomLevel, onSelectNode, onZoomLevelChange }: Props) {
+export default function HouseMicrogridStage({ grid, houses, trade, selectedNodeId, zoomLevel, firebaseConnected, onSelectNode, onZoomLevelChange }: Props) {
   const nodes = useMemo(() => getSocietyNodes(houses, grid), [houses, grid]);
+  const visibleNodes = nodes.filter(node => node.source === "NEIGHBOR SYNC" || firebaseConnected);
   const selected = nodes.find(node => node.id === selectedNodeId) || nodes[0];
+  const selectedOnline = selected.source === "NEIGHBOR SYNC" || firebaseConnected;
+  const selectedSyncLabel = selected.source === "NEIGHBOR SYNC" ? "PEER ONLINE" : firebaseConnected ? "LIVE SYNC" : "OFFLINE • LAST SYNC";
   const mode = timeOfDay(grid.sim_time);
   const isLiveA = selected.id === "house_a";
   const isMasjid = selected.id === "masjid";
@@ -82,7 +86,7 @@ export default function HouseMicrogridStage({ grid, houses, trade, selectedNodeI
       {kunda && <div className="absolute left-1/2 top-14 z-30 flex max-w-[90%] -translate-x-1/2 items-start gap-2 rounded-xl border border-red-500/50 bg-red-950/90 px-4 py-3 text-white shadow-xl alert-pulse"><Zap className="mt-0.5 h-4 w-4 shrink-0 text-red-400" /><div><p className="text-xs font-black">GRID-GUARDIAN KIRCHHOFF THEFT ALERT</p><p className="mt-1 text-[10px]">{grid.kunda_alert.leak_kw.toFixed(2)} kW leak • {grid.kunda_alert.isolated_node || "Node isolated"} • {grid.kunda_alert.explanation}</p></div></div>}
       <div className="relative flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3" style={{ borderColor: "var(--solis-border)" }}>
         <div className="flex flex-wrap items-center gap-2">
-          <span className={`rounded-full px-2 py-1 text-[9px] font-bold ${selected.source === "LIVE SYNC" ? "bg-emerald-500/10 text-emerald-500" : "bg-cyan-500/10 text-cyan-500"}`}>{selected.source}</span>
+          <span className={`rounded-full px-2 py-1 text-[9px] font-bold ${selectedOnline ? "bg-emerald-500/10 text-emerald-500" : "bg-amber-500/10 text-amber-600"}`}>{selectedSyncLabel}</span>
           <div><p className="text-xs font-bold">{selected.name} <span className="font-normal solis-muted">• ID: {selected.nodeId}</span></p><p className="text-[9px] solis-muted">{selected.subtitle}</p></div>
           <span className="rounded-full border px-2 py-1 text-[9px] solis-muted" style={{ borderColor: "var(--solis-border)" }}>{weatherFor(grid)}</span>
         </div>
@@ -113,8 +117,8 @@ export default function HouseMicrogridStage({ grid, houses, trade, selectedNodeI
           <div className="absolute inset-0 bg-[linear-gradient(150deg,transparent_44%,rgba(100,116,139,.18)_44%,rgba(100,116,139,.18)_56%,transparent_56%),linear-gradient(30deg,transparent_45%,rgba(100,116,139,.13)_45%,rgba(100,116,139,.13)_55%,transparent_55%)]" />
           <svg viewBox="0 0 1000 440" className="absolute inset-0 h-full w-full"><path d="M100 220h800M500 35v370M175 77l650 285M175 365 825 75" stroke={kunda ? "#ef4444" : "#10b981"} strokeWidth="3" strokeDasharray="7 12" opacity=".58" className={kunda ? "alert-pulse" : activeTrade ? "conduit-flow" : ""} /><circle cx="500" cy="220" r="59" fill="var(--solis-panel)" stroke={grid.transformer_load_pct >= 80 ? "#ef4444" : "#f97316"} strokeWidth="5" /><text x="500" y="211" fill="var(--solis-text)" fontSize="14" fontWeight="700" textAnchor="middle">TRANSFORMER</text><text x="500" y="237" fill="#f97316" fontSize="22" fontWeight="800" textAnchor="middle">{grid.transformer_load_pct.toFixed(1)}%</text><text x="500" y="256" fill="var(--solis-muted)" fontSize="10" textAnchor="middle">CAP {grid.transformer_cap_pct}%</text></svg>
           <div className="absolute left-1/2 top-[12%] -translate-x-1/2 rounded-full border border-orange-500/30 bg-[var(--solis-panel)] px-3 py-1.5 font-mono text-[10px] font-bold text-orange-500">P2P CLEARING • Rs. 40.00/kWh</div>
-          <div className="absolute bottom-3 left-3 z-10 flex flex-wrap gap-2 rounded-lg border px-3 py-2 text-[9px] solis-muted" style={{ borderColor: "var(--solis-border)", background: "var(--solis-panel)" }}><span className="text-emerald-500">● LIVE SYNC</span><span className="text-cyan-500">● NEIGHBOR SYNC</span><span className="text-red-500">● KUNDA ALERT</span></div>
-          {nodes.map((node, index) => {
+          <div className="absolute bottom-3 left-3 z-10 flex flex-wrap gap-2 rounded-lg border px-3 py-2 text-[9px] solis-muted" style={{ borderColor: "var(--solis-border)", background: "var(--solis-panel)" }}><span className={firebaseConnected ? "text-emerald-500" : "text-amber-600"}>{firebaseConnected ? "● LIVE SYNC" : "● CONTRACT NODES OFFLINE"}</span><span className="text-cyan-500">● NEIGHBOR DEMO</span><span className="text-red-500">● KUNDA ALERT</span></div>
+          {visibleNodes.map((node, index) => {
             const positions = ["left-[5%] top-[24%]", "right-[5%] top-[24%]", "right-[5%] bottom-[10%]", "left-[5%] bottom-[10%]", "left-[27%] top-[8%]", "right-[27%] top-[8%]"];
             return <button key={node.id} onClick={() => { onSelectNode(node.id); onZoomLevelChange("house"); }} className={`group absolute z-10 w-[170px] rounded-xl border p-3 text-left shadow-lg transition duration-300 hover:-translate-y-1 hover:scale-[1.03] hover:border-orange-500 ${positions[index]} ${selectedNodeId === node.id ? "border-orange-500 ring-2 ring-orange-500/20" : ""}`} style={{ background: "var(--solis-panel)", borderColor: selectedNodeId === node.id ? "#f97316" : "var(--solis-border)" }}>
               <span className={`absolute -right-1 -top-1 rounded-full px-1.5 py-0.5 text-[7px] font-black ${node.source === "LIVE SYNC" ? "bg-emerald-500 text-white" : "bg-cyan-600 text-white"}`}>{node.source === "LIVE SYNC" ? "LIVE" : "PEER"}</span>
@@ -128,7 +132,7 @@ export default function HouseMicrogridStage({ grid, houses, trade, selectedNodeI
         </>}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5 text-[9px] solis-muted" style={{ borderColor: "var(--solis-border)" }}>
-        <div className="flex items-center gap-2"><ArrowLeftRight className="h-3.5 w-3.5 text-orange-500" />{zoomLevel === "house" ? `${selected.name} • Local energy balance` : "Sector C Private Society • 6 nodes + transformer"}</div>
+        <div className="flex items-center gap-2"><ArrowLeftRight className="h-3.5 w-3.5 text-orange-500" />{zoomLevel === "house" ? `${selected.name} • Local energy balance` : `Sector C Private Society • ${visibleNodes.length} online nodes + transformer`}</div>
         <div className="flex items-center gap-3"><span><ArrowUpRight className="mr-1 inline h-3 w-3 text-emerald-500" />Export</span><span><ArrowDownLeft className="mr-1 inline h-3 w-3 text-cyan-500" />Import</span><span><BatteryCharging className="mr-1 inline h-3 w-3 text-orange-500" />Storage</span></div>
       </div>
     </section>

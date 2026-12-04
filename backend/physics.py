@@ -179,6 +179,8 @@ def step_microgrid_deterministic(
     proposed_trade_kwh: Optional[float] = None,
     clearing_price: float = P2P_CLEARING_PKR,
     guardian_approved: bool = True,
+    profile_override: Optional[Dict[str, Any]] = None,
+    injected_leak_kw: Optional[float] = None,
 ) -> Tuple[Dict[str, Any], List[Dict[str, str]]]:
     """Advance microgrid by step_delta (30-min steps) with exact zero-leak physics & accounting."""
     next_state = copy.deepcopy(state)
@@ -192,9 +194,8 @@ def step_microgrid_deterministic(
     new_step_index = (int(grid.get("step_index", 0)) + int(step_delta)) % 48
     active_scenario = str(grid.get("active_scenario", "NONE") or "NONE")
 
-    profile, injected_leak_kw, weather_snapshot = build_step_profile_with_weather(
-        next_state, new_step_index, active_scenario
-    )
+    base_profile = get_step_profile(new_step_index)
+    profile, injected_leak_kw = apply_scenario_modifiers(base_profile, active_scenario)
 
     sim_time = str(profile["sim_time"])
     wapda_tariff = float(profile["wapda_tariff_pkr"])

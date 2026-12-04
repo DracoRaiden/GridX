@@ -49,10 +49,12 @@ from schemas import (  # noqa: E402
     SimTickRequest,
     SimTickResponse,
     VoiceCommandResponse,
-    WeatherSnapshot,
+    WeatherLocation,
+    WeatherResponse,
     build_initial_firebase_state,
 )
 import weather_service  # noqa: E402
+from solar_weather import get_current_weather  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +145,13 @@ def health() -> HealthResponse:
 
 
 @app.get("/api/weather")
-def get_weather(city: Optional[str] = None) -> Dict[str, Any]:
+def get_weather(
+    city: Optional[str] = None,
+    location: Optional[WeatherLocation] = None,
+) -> Dict[str, Any]:
+    if location is not None:
+        return WeatherResponse.model_validate(get_current_weather(location)).model_dump()
+
     target_city = city if city is not None else weather_service.get_default_city()
     try:
         return weather_service.get_city_forecast_summary(target_city)
@@ -233,7 +241,11 @@ def sim_reset(_: SimResetRequest = Body(default_factory=SimResetRequest)) -> Sim
 def sim_tick(payload: SimTickRequest = Body(default_factory=SimTickRequest)) -> SimTickResponse:
     with state_lock:
         current_state = firebase_manager.get_state()
-        updated_state, log_events = orchestrator.run_tick(current_state, payload.step_delta)
+        updated_state, log_events = orchestrator.run_tick(
+            current_state,
+            payload.step_delta,
+            weather_location=payload.weather_location,
+        )
         firebase_manager.update_state(updated_state)
 
         logs_added = []
@@ -259,7 +271,11 @@ def sim_tick(payload: SimTickRequest = Body(default_factory=SimTickRequest)) -> 
 def sim_scenario(payload: ScenarioRequest) -> ScenarioResponse:
     with state_lock:
         current_state = firebase_manager.get_state()
-        updated_state, log_events = orchestrator.run_scenario(current_state, payload.type)
+        updated_state, log_events = orchestrator.run_scenario(
+            current_state,
+            payload.type,
+            weather_location=payload.weather_location,
+        )
         firebase_manager.update_state(updated_state)
 
         for event in log_events:

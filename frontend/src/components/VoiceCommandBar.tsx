@@ -101,12 +101,34 @@ export default function VoiceCommandBar({ notify }: { notify: (message: string, 
   };
 
   const submitText = async (value: string) => {
-    if (!value.trim()) return;
+    const question = value.trim();
+    if (!question) return;
     const shouldSpeak = ttsEnabledRef.current;
     handleStopSpeaking();
+    const normalized = question.toLowerCase();
+    if (/\b(help|what can you|what do you|how does|how is .*calculat|how do .*work|explain)\b/i.test(normalized)) {
+      const reply = /price|split|settle|fee|cost/i.test(normalized)
+        ? "A demo buyer pays Rs. 40 per kWh: Rs. 30.50 goes to the seller, Rs. 8 to society transit, and Rs. 1.50 to the platform. This is a stated demo assumption, not a live utility tariff."
+        : "I can explain the energy dashboard, bill-audit workflow, local-trade price split, and day simulation. You can also speak or type battery reserve, Masjid donation, or shop price guardrails.";
+      const helpResponse: VoiceCommandResponse = {
+        transcript: question,
+        action_taken: "DEMO_HELP",
+        reply,
+        updated_guardrails: {},
+        reply_language: "en",
+        speech_text: reply,
+        tts_provider: "browser-fallback",
+      };
+      setResponse(helpResponse);
+      notify("Showing Echo-Grid help");
+      if (shouldSpeak) {
+        handlePlayReply(helpResponse);
+      }
+      return;
+    }
     setLoading(true);
     try {
-      const data = await sendVoiceCommand({ text: value.trim(), ttsEnabled: shouldSpeak });
+      const data = await sendVoiceCommand({ text: question, ttsEnabled: shouldSpeak });
       setResponse(data);
       notify("Voice / text command applied");
       if (shouldSpeak) {
@@ -161,6 +183,8 @@ export default function VoiceCommandBar({ notify }: { notify: (message: string, 
   };
 
   const chips = [
+    "What can you do?",
+    "How is the trade price split?",
     "Meri battery 40% se neeche na jaye",
     "Aaj 3 baje 2 unit masjid ko donate kar do",
     "Set max workshop buy price to 42 PKR",
@@ -171,7 +195,7 @@ export default function VoiceCommandBar({ notify }: { notify: (message: string, 
       <div className="flex items-center justify-between gap-2">
         <div>
           <p className="text-xs font-bold">Urdu / Roman Urdu / English Agent</p>
-          <p className="text-[9px] solis-muted">Speak or type a resident guardrail</p>
+          <p className="text-[9px] solis-muted">Ask for help, speak, or type a resident guardrail</p>
         </div>
         <div className="flex items-center gap-2">
           <button
