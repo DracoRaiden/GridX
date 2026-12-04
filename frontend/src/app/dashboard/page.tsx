@@ -109,9 +109,12 @@ export default function DashboardPage() {
   const [rangeStart, setRangeStart] = useState<string>(STATIC_FALLBACK_WEEK_START);
   const [rangeEnd, setRangeEnd] = useState<string>(STATIC_FALLBACK_ISO);
   const [selectedMonth, setSelectedMonth] = useState<string>(STATIC_FALLBACK_MONTH);
-  const [toast, setToast] = useState<ToastState | null>(() =>
-    isFirebaseConfigured ? null : { id: 0, type: "error", message: "Firebase is not configured; showing safe baseline telemetry." }
-  );
+  const [toast, setToast] = useState<ToastState | null>(null);
+  useEffect(() => {
+    if (!isFirebaseConfigured) {
+      setToast({ id: 0, type: "error", message: "Firebase is not configured; showing safe baseline telemetry." });
+    }
+  }, []);
   const notify = useCallback((message: string, type: "success" | "error" = "success") => {
     setToast({ id: Date.now(), type, message });
   }, []);

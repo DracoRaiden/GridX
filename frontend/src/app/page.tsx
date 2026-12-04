@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, ArrowUpRight, Bot, CloudSun, House, ShieldCheck, Sparkles, Sun, Zap } from "lucide-react";
+import { ArrowRight, ArrowUpRight, BatteryCharging, Bot, CheckCircle2, CloudSun, Coins, Cpu, HeartHandshake, House, Mic, Play, ScanLine, ShieldCheck, Sparkles, Sun, Wrench, XCircle, Zap } from "lucide-react";
 import SolarHouse from "@/components/SolarHouse";
 import Logo from "@/components/Logo";
 
@@ -37,12 +37,70 @@ function SolarVillaScene({ mode }: { mode: SceneMode }) {
   );
 }
 
-const capabilityCards = [
-  { icon: Bot, title: "Prosumer & Consumer Negotiation", text: "Autonomous solar forecasts and bilateral trades within resident battery and price guardrails.", color: "text-emerald-500" },
-  { icon: ShieldCheck, title: "Grid-Guardian Kirchhoff Audit", text: "Live current-balance checks, kunda isolation, and protection under the 80% transformer cap.", color: "text-violet-500" },
-  { icon: Sun, title: "VLM Bill Scanner", text: "Audit PESCO / LESCO bills against Rs. 11 export and Rs. 65 peak grid economics.", color: "text-orange-500" },
-  { icon: Zap, title: "Urdu Voice Agent", text: "Set everyday battery and price guardrails in Urdu, Roman Urdu, or English.", color: "text-cyan-500" },
-  { icon: CloudSun, title: "Weather-Grounded Solar", text: "Live Open-Meteo cloud and irradiance readings inform the forecast when available; the demo labels fallback data.", color: "text-sky-500" },
+const architectureAgents = [
+  {
+    icon: Sun,
+    name: "Prosumer Agent",
+    role: "Rooftop Seller",
+    text: "Checks your solar profile, battery level, and live Open-Meteo weather. Only sells extra power after locking in your home's battery reserve.",
+    color: "text-amber-400",
+    badge: "bg-amber-400/10 text-amber-300 border-amber-400/20",
+  },
+  {
+    icon: House,
+    name: "Consumer Agent",
+    role: "Smart Neighbor Buyer",
+    text: "Compares neighbor offers against the Rs. 11 grid rate and checks next-hour supply—choosing steady 50-unit sellers over small offers so you avoid pricey switches later.",
+    color: "text-cyan-400",
+    badge: "bg-cyan-400/10 text-cyan-300 border-cyan-400/20",
+  },
+  {
+    icon: ShieldCheck,
+    name: "Grid-Guardian Agent",
+    role: "Safety Referee",
+    text: "Runs Kirchhoff current-balance math on every tick to catch illegal kunda leaks, enforce the 80% transformer limit, and block unsafe trades in hard code.",
+    color: "text-emerald-400",
+    badge: "bg-emerald-400/10 text-emerald-300 border-emerald-400/20",
+  },
+  {
+    icon: ScanLine,
+    name: "Bill-Audit Vision Agent",
+    role: "VLM Bill Scanner",
+    text: "Reads PESCO & LESCO utility bills from a photo, calculates exact net-billing losses, and sets smart starter guardrails for your home.",
+    color: "text-orange-400",
+    badge: "bg-orange-400/10 text-orange-300 border-orange-400/20",
+  },
+  {
+    icon: Mic,
+    name: "Urdu / English Voice Agent",
+    role: "Everyday Control",
+    text: "Listens in Urdu, Roman Urdu, or English (Whisper + tool calling) so residents can simply say \"Meri battery 40% rakho\" to update live rules.",
+    color: "text-violet-400",
+    badge: "bg-violet-400/10 text-violet-300 border-violet-400/20",
+  },
+];
+
+const withoutVsWithAgents = [
+  {
+    area: "Pricing & Supply",
+    without: "Stuck with Rs. 11 export and Rs. 65 peak bills; simple static scripts can't weigh next-hour unit availability against price.",
+    withAgents: "Agents negotiate Rs. 40/kWh local trades while looking ahead at next-hour supply to lock in reliable neighbors.",
+  },
+  {
+    area: "Weather & Cloud Drops",
+    without: "Blind to sudden cloud cover—rigid schedules drain home batteries or fail mid-hour.",
+    withAgents: "Live Open-Meteo irradiance & cloud checks continuously adjust offers before shortages happen.",
+  },
+  {
+    area: "Grid Safety & Theft",
+    without: "Transformer overloads and kunda (illegal tap) leaks go unnoticed until equipment trips or monthly losses mount.",
+    withAgents: "Grid-Guardian audits every trade with Kirchhoff physics, isolating leaks and enforcing the 80% transformer cap.",
+  },
+  {
+    area: "Homeowner Control",
+    without: "Complex inverter menus and dense utility bills that most families never configure.",
+    withAgents: "Snap a bill photo or speak in Urdu/English—agents translate everyday intent directly into live trading rules.",
+  },
 ];
 
 export default function HomePage() {
@@ -73,8 +131,8 @@ export default function HomePage() {
         <div className="relative z-10 mx-auto grid max-w-[1600px] items-center gap-10 px-5 pb-16 pt-8 lg:min-h-[calc(100vh-88px)] lg:grid-cols-2 lg:gap-12 lg:px-10 lg:py-12">
           <div className="max-w-2xl">
             <p className="mb-5 inline-flex items-center gap-2 rounded-full border border-orange-300/30 bg-orange-500/10 px-3 py-1.5 text-[10px] font-semibold tracking-wide text-orange-200"><span className="h-1.5 w-1.5 rounded-full bg-orange-400" />SOLAR POWER, SHARED LOCALLY • PRIVATE SOCIETY MICROGRIDS</p>
-            <h1 className="text-4xl font-black leading-[1.06] tracking-tight text-white sm:text-5xl xl:text-6xl">Echo-GRID: <span className="text-orange-400">Power, Shared Locally.</span></h1>
-            <p className="mt-6 max-w-xl text-sm leading-7 text-slate-300 sm:text-base">Your rooftop makes the power. Your neighborhood can put it to work. In our demo assumptions, grid export earns <b className="text-amber-300">Rs. 11/kWh</b>, peak grid energy costs <b className="text-rose-300">Rs. 65/kWh</b>, and a local trade clears at <b className="text-emerald-300">Rs. 40/kWh</b>—with every fee and safety check in view.</p>
+            <h1 className="text-4xl font-black leading-[1.06] tracking-tight text-white sm:text-5xl xl:text-6xl">Echo-GRID: <span className="text-orange-400">Your Personal AI Agent for Energy Trading.</span></h1>
+            <p className="mt-6 max-w-xl text-sm leading-7 text-slate-300 sm:text-base">Your rooftop makes the power. Your neighborhood can put it to work. Grid export earns <b className="text-amber-300">Rs. 11/kWh</b>, and peak grid energy costs <b className="text-rose-300">Rs. 65/kWh</b>. But what if we could trade it locally? Selling at <b className="text-emerald-300">Rs. 40/kWh</b>, you earn <b className="text-emerald-300">~Rs. 25/kWh</b> and your neighbor saves <b className="text-emerald-300">~Rs. 25/kWh</b>.</p>
             <div className="mt-8 flex flex-wrap gap-3">
               <Link href="/demo" className="inline-flex cursor-pointer items-center rounded-xl bg-orange-500 px-6 py-3.5 text-sm font-bold text-white shadow-xl shadow-orange-950/40 transition hover:bg-orange-400">
                 Live Demo <ArrowRight className="ml-2 inline h-4 w-4" />
@@ -98,7 +156,7 @@ export default function HomePage() {
           <div>
             <p className="inline-flex items-center gap-2 rounded-full border border-orange-500/20 bg-orange-500/5 px-3 py-1.5 text-[9px] font-bold tracking-[.18em] text-orange-400"><Sparkles className="h-3.5 w-3.5" />01 • THE WATTS NEXT DOOR</p>
             <h2 className="mt-5 max-w-xl text-3xl font-black leading-tight sm:text-4xl">Your solar has a neighbor.<br /><span className="text-emerald-400">Let the energy meet.</span></h2>
-            <p className="mt-4 max-w-xl text-sm leading-7 text-slate-300/75">A home can export surplus for a modest credit while another home nearby buys grid power at a higher modeled rate. Echo-Grid makes that mismatch visible—and explores a safer way to coordinate local energy.</p>
+            <p className="mt-4 max-w-xl text-sm leading-7 text-slate-300/75">One home sells its extra solar power to the grid for very little, while a neighbor next door pays a much higher rate for the exact same electricity. Echo-Grid bridges that gap—letting neighbors share power safely and fairly.</p>
             <div className="mt-7 grid max-w-xl grid-cols-[1fr_auto_1fr] items-stretch gap-2 sm:gap-3">
               <article className="rounded-2xl border border-amber-300/15 bg-amber-300/[.06] p-3 sm:p-4"><div className="flex items-center gap-2 text-amber-300"><Sun className="h-4 w-4" /><span className="text-[9px] font-bold uppercase tracking-wider">Export credit</span></div><p className="mt-3 font-mono text-2xl font-black text-white sm:text-3xl">Rs. 11<span className="ml-1 text-[10px] font-medium text-slate-400">/kWh</span></p><p className="mt-1 text-[9px] text-slate-400">Example demo rate</p></article>
               <div className="grid place-items-center text-emerald-300"><ArrowRight className="h-5 w-5" /></div>
@@ -110,30 +168,347 @@ export default function HomePage() {
           <div className="relative overflow-hidden rounded-3xl border border-emerald-300/15 bg-[#151a1b]/90 p-5 shadow-[0_24px_100px_rgba(16,185,129,.09)] sm:p-7">
             <div className="absolute -right-14 -top-14 h-40 w-40 rounded-full border border-emerald-300/10" /><div className="absolute -right-6 -top-6 h-24 w-24 rounded-full border border-emerald-300/10" />
             <div className="relative flex items-center justify-between gap-3"><div><p className="text-[9px] font-bold tracking-[.2em] text-emerald-300">02 • THE ECHO-GRID APPROACH</p><h3 className="mt-2 text-xl font-black text-white sm:text-2xl">Power next door.<br />Keep every decision in view.</h3></div><span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl border border-emerald-300/20 bg-emerald-300/10 text-emerald-300"><ArrowUpRight className="h-6 w-6" /></span></div>
-            <p className="relative mt-3 max-w-lg text-xs leading-6 text-slate-300/70">A proposed behind-the-master-meter marketplace pairs rooftop surplus with nearby demand, with agents coordinating the forecast, offer, and feeder checks.</p>
+            <p className="relative mt-3 max-w-lg text-xs leading-6 text-slate-300/70">Once you&apos;re online and ready to trade, your personal AI agent checks your solar output, compares neighbor offers, and enforces every grid safety rule automatically.</p>
             <div className="relative mt-6 space-y-3">
-              {[{ icon: Sun, title: "Forecast the roof", text: "Start with the solar profile; use live weather when available." }, { icon: House, title: "Find the nearby need", text: "Match an offer to demand within the resident's price guardrails." }, { icon: ShieldCheck, title: "Protect the shared line", text: "Apply code-enforced battery, trade, and transformer safeguards." }].map(({ icon: Icon, title, text }, index) => <div key={title} className="flex items-center gap-3 rounded-xl border border-white/[.07] bg-white/[.025] p-3"><span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${index === 0 ? "bg-amber-400/10 text-amber-300" : index === 1 ? "bg-cyan-400/10 text-cyan-300" : "bg-emerald-400/10 text-emerald-300"}`}><Icon className="h-4 w-4" /></span><span><b className="block text-xs text-white">{title}</b><small className="mt-1 block text-[10px] leading-4 text-slate-400">{text}</small></span><span className="ml-auto font-mono text-[9px] text-slate-500">0{index + 1}</span></div>)}
+              {[
+                {
+                  icon: Sun,
+                  title: "Check your solar standing",
+                  text: "Reads your current solar profile—plus live weather when available—to see where you stand and how much extra power you'll have.",
+                },
+                {
+                  icon: House,
+                  title: "Pick the smartest neighbor deal",
+                  text: "Compares neighbors' offers against the Rs. 11 grid rate and next-hour supply—favoring steady units (e.g., one 50-unit seller over a 10-unit seller) to avoid pricier switches later.",
+                },
+                {
+                  icon: ShieldCheck,
+                  title: "Follow Echo-Grid safety rules",
+                  text: "Every trade follows strict community standards, including the 80% transformer load limit, daily selling caps, and your battery reserve.",
+                },
+              ].map(({ icon: Icon, title, text }, index) => <div key={title} className="flex items-start gap-3 rounded-xl border border-white/[.07] bg-white/[.025] p-3.5"><span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${index === 0 ? "bg-amber-400/10 text-amber-300" : index === 1 ? "bg-cyan-400/10 text-cyan-300" : "bg-emerald-400/10 text-emerald-300"}`}><Icon className="h-4 w-4" /></span><span><b className="block text-xs text-white">{title}</b><small className="mt-1 block text-[11px] leading-[1.45] text-slate-400">{text}</small></span><span className="ml-auto font-mono text-[9px] text-slate-500">0{index + 1}</span></div>)}
             </div>
-            <p className="relative mt-5 border-t border-white/[.07] pt-4 text-[9px] leading-5 text-amber-200/75">Buildathon demo: no actual utility trades are settled and no physical equipment is controlled.</p>
           </div>
         </div>
       </section>
 
       <section id="economics" className="mx-auto max-w-[1440px] px-5 py-14 lg:px-10">
-        <div className="mb-5 flex flex-wrap items-end justify-between gap-3"><div><p className="text-[9px] font-bold tracking-[.2em] text-orange-500">A BETTER LOCAL ENERGY MARKET</p><h2 className="mt-2 text-2xl font-black">See the price gap. Follow every rupee.</h2></div><p className="text-xs solis-muted">Example assumptions • Transparent economics</p></div>
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="text-[9px] font-bold tracking-[.2em] text-orange-500">A BETTER LOCAL ENERGY MARKET</p>
+            <h2 className="mt-2 text-2xl font-black">See the price gap. Follow every rupee.</h2>
+          </div>
+        </div>
         <div className="grid overflow-hidden rounded-2xl border sm:grid-cols-3" style={{ borderColor: "var(--solis-border)" }}>
           {[["Export to Grid","Rs. 11","/kWh","text-amber-500"],["Peak Grid / Diesel","Rs. 65–95","/kWh","text-rose-500"],["Echo-Grid P2P","Rs. 40","/kWh","text-emerald-500"]].map(([title,value,unit,color])=><div key={title} className="border-b p-5 sm:border-b-0 sm:border-r last:border-0" style={{ background: "var(--solis-panel)", borderColor: "var(--solis-border)" }}><p className="text-xs solis-muted">{title}</p><p className={`mt-2 font-mono text-3xl font-black ${color}`}>{value}<span className="ml-1 text-xs solis-muted">{unit}</span></p></div>)}
         </div>
-        <div className="mt-4 overflow-hidden rounded-xl border" style={{ borderColor: "var(--solis-border)" }}><div className="flex h-14 text-[10px] font-bold"><div className="flex w-[76.25%] items-center bg-emerald-500 px-4 text-slate-950">Rs. 30.50 Seller Net • 2.77x gain</div><div className="flex w-[20%] items-center bg-cyan-500 px-3 text-slate-950">Rs. 8 Society</div><div className="flex min-w-10 flex-1 items-center justify-center bg-orange-500 text-white" title="Rs. 1.50 Echo-Grid fee">1.5</div></div><p className="px-4 py-2 text-right font-mono text-[9px] solis-muted">Rs. 30.50 + Rs. 8.00 + Rs. 1.50 = Rs. 40.00 / kWh</p></div>
       </section>
-      <section id="market" className="mx-auto grid max-w-[1440px] gap-4 px-5 pb-14 md:grid-cols-2 lg:px-10">
-        <article className="solis-card p-5"><p className="text-[9px] font-bold tracking-[.2em] text-cyan-600">03 • MARKET FEASIBILITY</p><h2 className="mt-2 text-lg font-bold">Start where the meters already meet.</h2><p className="mt-2 text-xs leading-6 solis-muted">Private societies offer a bounded place to test shared solar matching, resident opt-in, and transparent energy accounting. A real rollout still needs utility/regulatory review, accurate meter data, cybersecurity, and operating partners.</p></article>
-        <article className="solis-card p-5"><p className="text-[9px] font-bold tracking-[.2em] text-violet-500">04 • WHAT RESIDENTS GET</p><h2 className="mt-2 text-lg font-bold">More clarity, less energy guesswork.</h2><p className="mt-2 text-xs leading-6 solis-muted">Residents see their own household energy and controls; society operators see shared network status and node availability. The demo timelapse compares user-entered values with explicit rates instead of promising guaranteed savings.</p></article>
+
+      <section
+        id="market"
+        className="relative overflow-hidden border-t border-white/5 bg-[radial-gradient(ellipse_at_15%_20%,rgba(6,182,212,0.12),transparent_48%),radial-gradient(ellipse_at_85%_80%,rgba(16,185,129,0.10),transparent_48%),#111315] py-20 lg:flex lg:min-h-screen lg:items-center lg:py-24"
+      >
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-400/35 to-transparent" />
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(rgba(255,255,255,0.04)_1px,transparent_1px)] [background-size:28px_28px] opacity-60" />
+        <div className="pointer-events-none absolute -left-24 top-16 h-80 w-80 rounded-full bg-cyan-500/[.09] blur-3xl" />
+        <div className="pointer-events-none absolute -right-24 bottom-12 h-96 w-96 rounded-full bg-emerald-500/[.08] blur-3xl" />
+        <div className="relative z-10 mx-auto w-full max-w-[1440px] px-5 lg:px-10">
+          <div className="grid items-end gap-8 lg:grid-cols-[1.15fr_.85fr]">
+            <div>
+              <p className="inline-flex items-center gap-2 rounded-full border border-cyan-400/25 bg-cyan-500/10 px-3 py-1.5 text-[10px] font-bold tracking-[.18em] text-cyan-300">
+                03 • MARKET FEASIBILITY &amp; BUSINESS MODEL
+              </p>
+              <h2 className="mt-4 text-3xl font-black leading-tight text-white sm:text-4xl">
+                Built for Pakistan&apos;s booming<br />
+                <span className="text-cyan-400">rooftop solar market.</span>
+              </h2>
+              <p className="mt-4 max-w-2xl text-sm leading-7 text-slate-300/80">
+                Pakistan is one of the fastest-growing distributed solar markets in the world. Starting inside private housing societies (DHA, Bahria, Gulberg, campus &amp; gated communities), Echo-Grid connects homes whose internal feeders already link solar rooftops directly to paying neighbors.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div className="solis-card p-4 sm:p-5">
+                <p className="font-mono text-2xl font-black text-cyan-300 sm:text-3xl">20+ GW</p>
+                <p className="mt-1.5 text-[11px] leading-4 text-slate-400">Solar panels imported into Pakistan</p>
+              </div>
+              <div className="solis-card p-4 sm:p-5">
+                <p className="font-mono text-2xl font-black text-emerald-300 sm:text-3xl">15–20 GW</p>
+                <p className="mt-1.5 text-[11px] leading-4 text-slate-400">Distributed rooftop capacity coming online</p>
+              </div>
+              <div className="solis-card p-4 sm:p-5">
+                <p className="font-mono text-2xl font-black text-orange-300 sm:text-3xl">300+</p>
+                <p className="mt-1.5 text-[11px] leading-4 text-slate-400">Gated societies ready for local trading</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-10 grid gap-5 md:grid-cols-3">
+            <div className="solis-card border-cyan-400/20 p-6">
+              <div className="flex items-center gap-2 text-cyan-300">
+                <span className="grid h-9 w-9 place-items-center rounded-xl bg-cyan-500/15">
+                  <Coins className="h-4 w-4" />
+                </span>
+                <span className="text-[10px] font-bold uppercase tracking-wider">Income Stream 1 • Commission</span>
+              </div>
+              <p className="mt-5 font-mono text-3xl font-black text-white">
+                Rs. 1.50<span className="ml-1 text-xs font-medium text-slate-400">/kWh</span>
+              </p>
+              <p className="mt-2.5 text-xs leading-6 text-slate-400">
+                A small platform commission on every unit traded locally between neighbors—scaling automatically as more homes join.
+              </p>
+            </div>
+
+            <div className="solis-card border-emerald-400/20 p-6">
+              <div className="flex items-center gap-2 text-emerald-300">
+                <span className="grid h-9 w-9 place-items-center rounded-xl bg-emerald-500/15">
+                  <Cpu className="h-4 w-4" />
+                </span>
+                <span className="text-[10px] font-bold uppercase tracking-wider">Income Stream 2 • Edge Hardware</span>
+              </div>
+              <p className="mt-5 font-mono text-3xl font-black text-white">
+                Rs. 15,000<span className="ml-2 text-xs font-bold text-emerald-300">(~Rs. 7k margin)</span>
+              </p>
+              <p className="mt-2.5 text-xs leading-6 text-slate-400">
+                Smart plug-in device attached to each home&apos;s inverter. Hardware unit cost is ~Rs. 8,000, creating healthy upfront margin on every installation.
+              </p>
+            </div>
+
+            <div className="solis-card border-orange-400/20 p-6">
+              <div className="flex items-center gap-2 text-orange-300">
+                <span className="grid h-9 w-9 place-items-center rounded-xl bg-orange-500/15">
+                  <Wrench className="h-4 w-4" />
+                </span>
+                <span className="text-[10px] font-bold uppercase tracking-wider">Income Stream 3 • Maintenance</span>
+              </div>
+              <p className="mt-5 font-mono text-3xl font-black text-white">
+                Monthly<span className="ml-1.5 text-xs font-medium text-slate-400">subscription</span>
+              </p>
+              <p className="mt-2.5 text-xs leading-6 text-slate-400">
+                Recurring monthly maintenance and SaaS care covering firmware updates, cloud AI agents, and society feeder health monitoring.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-8 rounded-2xl border border-indigo-400/25 bg-indigo-500/[.06] p-6 sm:p-7">
+            <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+              <div className="max-w-4xl">
+                <div className="flex items-center gap-2 text-indigo-300">
+                  <BatteryCharging className="h-4 w-4 shrink-0" />
+                  <span className="text-[10px] font-bold uppercase tracking-wider">Future Roadmap • Battery Banks &amp; Nighttime Trading</span>
+                </div>
+                <p className="mt-2.5 text-sm leading-6 text-slate-300">
+                  Globally, homes are moving toward larger battery banks to store far more daytime solar energy—a shift that hasn&apos;t scaled in Pakistan yet. As bigger batteries become common here, Echo-Grid is built to take local trading a step further: letting residents store extra afternoon power and <b className="text-white">sell their solar energy at night during load-shedding hours</b>, when neighbors need reliable power the most.
+                </p>
+              </div>
+              <span className="inline-flex shrink-0 items-center rounded-full border border-indigo-400/30 bg-indigo-500/15 px-4 py-2 font-mono text-[11px] font-bold text-indigo-200">
+                24/7 Local Energy Ready
+              </span>
+            </div>
+          </div>
+        </div>
       </section>
-      <section id="judges" className="mx-auto max-w-[1440px] px-5 pb-14 lg:px-10">
-        <div className="solis-card grid gap-5 p-5 sm:grid-cols-[1fr_auto] sm:items-center sm:p-7"><div><p className="text-[9px] font-bold tracking-[.2em] text-orange-500">05 • FOR THE BUILDATHON JUDGES</p><h2 className="mt-2 text-xl font-black">Try the economics, not just the pitch.</h2><p className="mt-2 max-w-3xl text-xs leading-6 solis-muted">Choose Residential User or Society Manager, explore live home stats or the society Control Center, audit electricity bills, and talk live with the Urdu/English assistant.</p></div><Link href="/demo" className="inline-flex cursor-pointer items-center justify-center rounded-xl bg-orange-500 px-5 py-3 text-xs font-bold text-white transition hover:bg-orange-400">Live Demo <ArrowRight className="ml-2 inline h-4 w-4" /></Link></div>
+
+      <section
+        id="residents"
+        className="relative overflow-hidden border-t border-white/5 bg-[radial-gradient(ellipse_at_85%_20%,rgba(139,92,246,0.13),transparent_48%),radial-gradient(ellipse_at_15%_85%,rgba(16,185,129,0.11),transparent_48%),#111315] py-20 lg:flex lg:min-h-screen lg:items-center lg:py-24"
+      >
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-violet-400/35 to-transparent" />
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(rgba(255,255,255,0.04)_1px,transparent_1px)] [background-size:28px_28px] opacity-60" />
+        <div className="pointer-events-none absolute right-0 top-10 h-96 w-96 rounded-full bg-violet-500/[.10] blur-3xl" />
+        <div className="pointer-events-none absolute -left-24 bottom-10 h-80 w-80 rounded-full bg-emerald-500/[.09] blur-3xl" />
+        <div className="relative z-10 mx-auto grid w-full max-w-[1440px] items-center gap-10 px-5 lg:grid-cols-[0.95fr_1.05fr] lg:gap-12 lg:px-10">
+          <div>
+            <p className="inline-flex items-center gap-2 rounded-full border border-violet-400/25 bg-violet-500/10 px-3 py-1.5 text-[10px] font-bold tracking-[.18em] text-violet-300">
+              04 • WHAT RESIDENTS GET
+            </p>
+            <h2 className="mt-4 text-3xl font-black leading-tight text-white sm:text-4xl">
+              Higher earnings.<br />
+              <span className="text-emerald-400">Full control of your electricity.</span>
+            </h2>
+            <p className="mt-4 max-w-xl text-sm leading-7 text-slate-300/80">
+              No confusing inverter menus and no watching your rooftop power get exported for pennies. Echo-Grid puts your household first while turning every extra unit into real value.
+            </p>
+
+            <div className="mt-7 space-y-3.5">
+              <div className="flex items-start gap-3.5 rounded-2xl border border-white/[.08] bg-white/[.025] p-4">
+                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+                <div>
+                  <h3 className="text-sm font-bold text-white">2.7x better profits for solar owners</h3>
+                  <p className="mt-1 text-xs leading-5 text-slate-400">Earn ~Rs. 30.50/kWh net on local trades instead of settling for Rs. 11/kWh grid export.</p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3.5 rounded-2xl border border-white/[.08] bg-white/[.025] p-4">
+                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+                <div>
+                  <h3 className="text-sm font-bold text-white">Lower electricity bills for neighbors</h3>
+                  <p className="mt-1 text-xs leading-5 text-slate-400">Buy clean power next door at Rs. 40/kWh instead of paying Rs. 65/kWh during peak grid hours.</p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3.5 rounded-2xl border border-white/[.08] bg-white/[.025] p-4">
+                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+                <div>
+                  <h3 className="text-sm font-bold text-white">Total control in plain Urdu or English</h3>
+                  <p className="mt-1 text-xs leading-5 text-slate-400">Lock your minimum battery reserve, daily selling cap, and max buy price with a tap or simple voice command.</p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3.5 rounded-2xl border border-amber-400/25 bg-gradient-to-r from-amber-500/[.08] via-emerald-500/[.05] to-transparent p-4">
+                <HeartHandshake className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
+                <div>
+                  <h3 className="text-sm font-bold text-white">Effortless daily charity for your local Masjid</h3>
+                  <p className="mt-1 text-xs leading-5 text-slate-300/90">Tell your agent once—by tap or Urdu voice—and it automatically donates your chosen units to the neighborhood Masjid every single day, turning your rooftop sunshine into effortless daily Sadaqah.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="solis-card border-emerald-400/20 p-6 sm:p-8">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">Sample Home Scenario</p>
+                <h3 className="mt-1 text-xl font-black text-white">Typical 10 kW Solar Home</h3>
+              </div>
+              <span className="rounded-full border border-emerald-400/25 bg-emerald-400/15 px-3 py-1 font-mono text-xs font-bold text-emerald-300">
+                ~750 extra units / mo
+              </span>
+            </div>
+
+            <p className="mt-3 text-xs leading-6 text-slate-300/80">
+              A standard 10 kW rooftop system in Pakistan generates roughly 1,200–1,300 units per month. After running household loads during the day, it typically exports around <b className="text-white">750 extra units</b> every month:
+            </p>
+
+            <div className="mt-6 grid gap-3.5 sm:grid-cols-3">
+              <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
+                <p className="text-[11px] text-slate-400">Grid Export (Rs. 11)</p>
+                <p className="mt-2 font-mono text-2xl font-bold text-amber-300">Rs. 8,250</p>
+                <p className="mt-1 text-[10px] text-slate-500">per month</p>
+              </div>
+              <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
+                <p className="text-[11px] text-slate-400">Echo-Grid Local Trade</p>
+                <p className="mt-2 font-mono text-2xl font-bold text-emerald-300">Rs. 22,875</p>
+                <p className="mt-1 text-[10px] text-slate-500">per month (Rs. 30.50 net)</p>
+              </div>
+              <div className="rounded-2xl border border-emerald-400/35 bg-emerald-500/15 p-4">
+                <p className="text-[11px] font-semibold text-emerald-200">Extra Profit Earned</p>
+                <p className="mt-2 font-mono text-2xl font-black text-emerald-300">+Rs. 14,625</p>
+                <p className="mt-1 text-[10px] text-emerald-200/80">every single month</p>
+              </div>
+            </div>
+
+            <div className="mt-5 rounded-xl border border-white/10 bg-white/[.02] p-4 text-xs leading-6 text-slate-300">
+              That adds up to roughly <b className="text-emerald-300">+Rs. 1.75 lakh/year</b> in extra earnings—paying back the Rs. 15,000 Echo-Grid hardware device in about <b className="text-white">one month</b>. Meanwhile, a neighboring household buying those 750 units at Rs. 40 instead of Rs. 65 peak grid saves <b className="text-emerald-300">~Rs. 18,750/month</b>.
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-white/10 pt-5">
+              <span className="text-xs text-slate-400">See how a full day plays out live with your own numbers:</span>
+              <Link
+                href="/dashboard?role=resident&view=simulator"
+                className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-orange-500 px-5 py-3 text-xs font-bold text-white shadow-lg shadow-orange-950/30 transition hover:bg-orange-400"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" />
+                Try the Short Live Demo
+              </Link>
+            </div>
+          </div>
+        </div>
       </section>
-      <section id="agents" className="mx-auto max-w-[1440px] px-5 pb-16 lg:px-10"><p className="text-[9px] font-bold tracking-[.2em] text-orange-500">THREE AGENTS. ONE SHARED GRID. CLEAR GUARDRAILS.</p><div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">{capabilityCards.map(({ icon: Icon, title, text, color })=><article key={title} className="solis-card p-5"><Icon className={`h-5 w-5 ${color}`} /><h3 className="mt-4 text-sm font-bold">{title}</h3><p className="mt-2 text-xs leading-5 solis-muted">{text}</p></article>)}</div></section>
+
+      <section id="agents" className="relative overflow-hidden border-t border-white/5 bg-[radial-gradient(ellipse_at_15%_15%,rgba(249,115,22,0.12),transparent_48%),radial-gradient(ellipse_at_85%_85%,rgba(16,185,129,0.12),transparent_48%),#111315] py-20 lg:min-h-screen lg:py-24">
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-orange-400/35 to-transparent" />
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(rgba(255,255,255,0.04)_1px,transparent_1px)] [background-size:28px_28px] opacity-60" />
+        <div className="pointer-events-none absolute -left-24 top-20 h-96 w-96 rounded-full bg-orange-500/[.09] blur-3xl" />
+        <div className="pointer-events-none absolute -right-24 bottom-16 h-96 w-96 rounded-full bg-emerald-500/[.09] blur-3xl" />
+        <div className="relative z-10 mx-auto max-w-[1440px] px-5 lg:px-10">
+          <div className="flex flex-wrap items-end justify-between gap-6">
+            <div className="max-w-3xl">
+              <p className="inline-flex items-center gap-2 rounded-full border border-orange-500/25 bg-orange-500/10 px-3 py-1.5 text-[10px] font-bold tracking-[.18em] text-orange-300">
+                <Bot className="h-3.5 w-3.5" />05 • TECH &amp; AGENT ARCHITECTURE • FOR THE BUILDATHON JUDGES
+              </p>
+              <h2 className="mt-4 text-3xl font-black leading-tight text-white sm:text-4xl">
+                Five specialized AI agents.<br />
+                <span className="text-emerald-400">Backed by real physics and hard safety code.</span>
+              </h2>
+              <p className="mt-3 text-sm leading-7 text-slate-300/80">
+                Instead of one generic chatbot or fragile if-else scripts, Echo-Grid pairs fast Groq tool-calling agents with deterministic Python electrical physics, Open-Meteo live weather, and real-time Firebase state sync. Every decision is transparent, auditable, and strictly bounded by safety code.
+              </p>
+            </div>
+            <Link
+              href="/demo"
+              className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-orange-500 px-5 py-3 text-xs font-bold text-white shadow-lg shadow-orange-950/30 transition hover:bg-orange-400"
+            >
+              Explore Full Live Demo <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+
+          <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+            {architectureAgents.map(({ icon: Icon, name, role, text, color, badge }) => (
+              <article key={name} className="solis-card flex flex-col p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <Icon className={`h-5 w-5 ${color}`} />
+                  <span className={`rounded-full border px-2 py-0.5 text-[9px] font-bold ${badge}`}>{role}</span>
+                </div>
+                <h3 className="mt-4 text-sm font-bold text-white">{name}</h3>
+                <p className="mt-2 text-xs leading-5 solis-muted">{text}</p>
+              </article>
+            ))}
+          </div>
+
+          <div className="mt-10 grid gap-5 lg:grid-cols-2">
+            <div className="rounded-2xl border border-rose-400/20 bg-rose-500/[.04] p-6">
+              <div className="flex items-center gap-2.5">
+                <span className="grid h-9 w-9 place-items-center rounded-xl bg-rose-500/15 text-rose-400">
+                  <XCircle className="h-5 w-5" />
+                </span>
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-rose-300">Without AI Agents</p>
+                  <h3 className="text-base font-black text-white">Static rules &amp; legacy net-billing</h3>
+                </div>
+              </div>
+              <div className="mt-5 space-y-3">
+                {withoutVsWithAgents.map((row) => (
+                  <div key={row.area} className="rounded-xl border border-white/[.06] bg-black/20 p-3.5">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-rose-300/90">{row.area}</p>
+                    <p className="mt-1 text-xs leading-5 text-slate-400">{row.without}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-emerald-400/25 bg-emerald-500/[.05] p-6">
+              <div className="flex items-center gap-2.5">
+                <span className="grid h-9 w-9 place-items-center rounded-xl bg-emerald-500/15 text-emerald-400">
+                  <CheckCircle2 className="h-5 w-5" />
+                </span>
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">With Echo-Grid Agents</p>
+                  <h3 className="text-base font-black text-white">Adaptive, guarded neighborhood trading</h3>
+                </div>
+              </div>
+              <div className="mt-5 space-y-3">
+                {withoutVsWithAgents.map((row) => (
+                  <div key={row.area} className="rounded-xl border border-emerald-400/15 bg-black/20 p-3.5">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">{row.area}</p>
+                    <p className="mt-1 text-xs leading-5 text-slate-200">{row.withAgents}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[.02] px-5 py-4 text-xs text-slate-300">
+            <div className="flex flex-wrap items-center gap-2">
+              <CloudSun className="h-4 w-4 text-sky-400" />
+              <span><b className="text-white">Live Stack:</b> Next.js + Firebase RTDB + FastAPI + Groq (LLM / Vision / Whisper) + Open-Meteo Weather + Deterministic Kirchhoff Physics</span>
+            </div>
+            <Link href="/dashboard?role=manager&view=agents" className="font-bold text-orange-400 hover:text-orange-300">
+              Inspect Live Agent Logs <ArrowRight className="ml-1 inline h-3.5 w-3.5" />
+            </Link>
+          </div>
+        </div>
+      </section>
     </main>
   );
 }
