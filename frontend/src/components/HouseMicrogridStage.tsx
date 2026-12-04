@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, BatteryCharging, Cloud, House, Moon, Sun, ZoomIn, ZoomOut, Zap } from "lucide-react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, BatteryCharging, House, Moon, Sun, ZoomIn, ZoomOut, Zap } from "lucide-react";
 import type { ActiveTrade, GridState, HousesState } from "@/types/grid";
 import { getSocietyNodes, timeOfDay, weatherFor } from "@/lib/societyNodes";
 import SolarHouse, { houseAnchors, type HouseVariant } from "@/components/SolarHouse";
@@ -25,25 +25,179 @@ const HOUSE_OX = 470;
 const HOUSE_OY = 208;
 const HOUSE_S = 14;
 
-function IsometricHouse({ mode, nodeKind, storm, activeFlow }: { mode: string; nodeKind: string; storm: boolean; activeFlow: boolean }) {
-  const night = mode === "night";
-  const dusk = mode === "dusk";
+function SkyWeatherWidget({
+  mode,
+  cloudCoverPct,
+  irradianceWm2,
+  activeScenario,
+  temperatureC,
+}: {
+  mode: string;
+  cloudCoverPct: number;
+  irradianceWm2: number;
+  activeScenario: string;
+  temperatureC?: number;
+}) {
+  const isNight = mode === "night";
+  const isRainy =
+    activeScenario === "CLOUD_DROP" ||
+    (!isNight && cloudCoverPct >= 88 && irradianceWm2 < 160) ||
+    (isNight && cloudCoverPct >= 95);
+  const isCloudy = !isRainy && cloudCoverPct >= 45;
+
+  const conditionLabel = isRainy
+    ? isNight
+      ? "Rainy Night"
+      : "Rainy"
+    : isCloudy
+      ? isNight
+        ? "Cloudy Night"
+        : "Cloudy"
+      : isNight
+        ? "Clear Night"
+        : mode === "dawn"
+          ? "Clear Dawn"
+          : mode === "dusk"
+            ? "Clear Dusk"
+            : "Sunny";
+
+  const pillAccent = isRainy
+    ? "border-sky-400/35 text-sky-300"
+    : isCloudy
+      ? "border-slate-400/35 text-slate-300"
+      : isNight
+        ? "border-indigo-400/35 text-indigo-300"
+        : "border-amber-400/40 text-amber-300";
+
+  return (
+    <div
+      className={`absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-2.5 rounded-2xl border px-3.5 py-1.5 shadow-lg backdrop-blur-md ${pillAccent}`}
+      style={{ background: "color-mix(in srgb, var(--solis-panel) 84%, transparent)" }}
+      aria-label={`Current sky condition: ${conditionLabel}`}
+    >
+      <svg viewBox="0 0 64 46" className="h-9 w-12 overflow-visible" aria-hidden="true">
+        {/* Sun (Day / Dawn / Dusk) */}
+        {!isNight && (
+          <g className={isCloudy || isRainy ? "opacity-85" : "opacity-100"}>
+            <circle
+              cx={isCloudy || isRainy ? 23 : 32}
+              cy={isCloudy || isRainy ? 17 : 23}
+              r={isCloudy || isRainy ? 9 : 11}
+              fill={mode === "dusk" ? "#fb923c" : "#fbbf24"}
+            />
+            {!isRainy && (
+              <g
+                stroke={mode === "dusk" ? "#fb923c" : "#fcd34d"}
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                className="animate-pulse"
+              >
+                {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => {
+                  const rad = (deg * Math.PI) / 180;
+                  const cx = isCloudy ? 23 : 32;
+                  const cy = isCloudy ? 17 : 23;
+                  const r1 = isCloudy ? 12 : 14.5;
+                  const r2 = isCloudy ? 15 : 18.5;
+                  return (
+                    <line
+                      key={deg}
+                      x1={cx + Math.cos(rad) * r1}
+                      y1={cy + Math.sin(rad) * r1}
+                      x2={cx + Math.cos(rad) * r2}
+                      y2={cy + Math.sin(rad) * r2}
+                    />
+                  );
+                })}
+              </g>
+            )}
+          </g>
+        )}
+
+        {/* Moon & Twinkling Stars (Night) */}
+        {isNight && (
+          <g>
+            <path
+              d={
+                isCloudy || isRainy
+                  ? "M27 10a9.5 9.5 0 1 0 8.5 13.7A7.8 7.8 0 0 1 27 10Z"
+                  : "M34 11a11 11 0 1 0 10 15.8A9 9 0 0 1 34 11Z"
+              }
+              fill="#fde68a"
+            />
+            {!isCloudy && !isRainy && (
+              <g fill="#e0e7ff" className="animate-pulse">
+                <circle cx="14" cy="14" r="1.4" />
+                <circle cx="50" cy="13" r="1.6" />
+                <circle cx="53" cy="28" r="1.1" />
+                <circle cx="16" cy="31" r="1.2" />
+              </g>
+            )}
+          </g>
+        )}
+
+        {/* Drifting Clouds (Cloudy or Rainy) */}
+        {(isCloudy || isRainy) && (
+          <g>
+            <g className="weather-drift-slow" opacity={isRainy ? "0.85" : "0.7"}>
+              <ellipse cx="42" cy="18" rx="11" ry="6.5" fill={isRainy ? "#64748b" : "#cbd5e1"} />
+              <ellipse cx="35" cy="20" rx="8" ry="5.5" fill={isRainy ? "#64748b" : "#cbd5e1"} />
+            </g>
+            <g className="weather-drift">
+              <path
+                d="M17 31h29a7 7 0 0 0 1.2-13.9A10.5 10.5 0 0 0 27 14.5a8.5 8.5 0 0 0-10 8.3A7 7 0 0 0 17 31Z"
+                fill={isRainy ? "#475569" : "#e2e8f0"}
+                stroke={isRainy ? "#94a3b8" : "#f8fafc"}
+                strokeWidth="0.9"
+              />
+            </g>
+          </g>
+        )}
+
+        {/* Falling Rain Streaks (Rainy) */}
+        {isRainy && (
+          <g stroke="#38bdf8" strokeWidth="1.9" strokeLinecap="round">
+            {[
+              { x: 22, delay: "0s" },
+              { x: 30, delay: "0.28s" },
+              { x: 38, delay: "0.56s" },
+              { x: 45, delay: "0.18s" },
+            ].map(({ x, delay }) => (
+              <line
+                key={x}
+                x1={x}
+                y1="32"
+                x2={x - 2.5}
+                y2="39"
+                className="rain-drop"
+                style={{ animationDelay: delay }}
+              />
+            ))}
+          </g>
+        )}
+      </svg>
+
+      <div className="leading-tight">
+        <p className="text-[11px] font-extrabold text-[var(--solis-text)]">{conditionLabel}</p>
+        <p className="font-mono text-[9px] solis-muted">
+          {Math.round(cloudCoverPct)}% clouds
+          {typeof temperatureC === "number" ? ` • ${Math.round(temperatureC)}°C` : ""}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function IsometricHouse({ mode, nodeKind, activeFlow }: { mode: string; nodeKind: string; activeFlow: boolean }) {
   const variant: HouseVariant = nodeKind === "community" ? "community" : nodeKind === "consumer" ? "workshop" : "home";
   return (
     <svg viewBox="0 0 1000 440" className="absolute inset-0 h-full w-full" aria-label="Isometric home solar energy system">
       <defs>
-        <linearGradient id="solis-sky" x1="0" x2="0" y1="0" y2="1"><stop stopColor={night ? "#0b0f17" : dusk ? "#7c3f5b" : mode === "dawn" ? "#f6b88b" : "#9fd3f2"} /><stop offset="1" stopColor={night ? "#1a1f29" : dusk ? "#f2a66f" : mode === "dawn" ? "#ffe0ae" : "#eef6fb"} /></linearGradient>
-        <linearGradient id="solis-ground" x1="0" x2="0" y1="0" y2="1"><stop stopColor={night ? "#1c2420" : "#c9dccb"} /><stop offset="1" stopColor={night ? "#121715" : "#e9efe6"} /></linearGradient>
+        <radialGradient id="house-floor-glow" cx="50%" cy="62%" r="36%">
+          <stop offset="0%" stopColor="rgba(249, 115, 22, 0.14)" />
+          <stop offset="100%" stopColor="rgba(249, 115, 22, 0)" />
+        </radialGradient>
       </defs>
-      <rect width="1000" height="440" fill="url(#solis-sky)" />
-      {night && <g fill="#fff7d6" opacity=".8"><circle cx="92" cy="58" r="1.5" /><circle cx="174" cy="104" r="1" /><circle cx="303" cy="43" r="1.5" /><circle cx="682" cy="54" r="1" /><circle cx="866" cy="117" r="1.5" /><circle cx="585" cy="29" r="1" /><circle cx="940" cy="40" r="1.2" /></g>}
-      <circle cx={night ? "850" : "835"} cy={night ? "62" : "70"} r={night ? "24" : "32"} fill={night ? "#f8e6bf" : dusk ? "#fb923c" : "#fde68a"} opacity=".9" />
-      {!night && <g fill="#fff" opacity=".7"><ellipse cx="150" cy="70" rx="60" ry="14" /><ellipse cx="190" cy="62" rx="34" ry="16" /><ellipse cx="760" cy="140" rx="70" ry="12" /></g>}
-      {storm && <g className="slow-cloud" fill={night ? "#111827" : "#64748b"} opacity=".6"><ellipse cx="145" cy="85" rx="72" ry="25" /><ellipse cx="196" cy="82" rx="45" ry="31" /><ellipse cx="105" cy="88" rx="35" ry="24" /><ellipse cx="815" cy="126" rx="87" ry="27" /><ellipse cx="860" cy="119" rx="48" ry="34" /></g>}
-      <path d="M0 245 150 140l117 80 183-134 140 116 131-99 279 164v40H0Z" fill={night ? "#1d2633" : dusk ? "#916e78" : "#a9c6c4"} opacity=".7" />
-      <path d="M0 268 211 195l117 71 178-85 132 74 164-94 198 113v34H0Z" fill={night ? "#161e28" : dusk ? "#a78381" : "#8db3ae"} opacity=".76" />
-      <path d="M0 290h1000v150H0Z" fill="url(#solis-ground)" />
-      <path d="M0 418h1000" stroke={night ? "#f59e0b" : "#94a3b8"} strokeWidth="4" opacity=".4" />
+      <ellipse cx="500" cy="296" rx="250" ry="96" fill="url(#house-floor-glow)" />
       <SolarHouse ox={HOUSE_OX} oy={HOUSE_OY} s={HOUSE_S} mode={mode} idPrefix="stage" variant={variant} activeFlow={activeFlow} />
     </svg>
   );
@@ -97,10 +251,16 @@ export default function HouseMicrogridStage({ grid, houses, trade, selectedNodeI
         </div>
       </div>
 
-      <div className={`relative h-[440px] overflow-hidden transition-all duration-500 ${mode} ${zoomLevel === "house" ? "stage-house-view" : "stage-neighborhood-view"}`} style={{ background: mode === "night" ? "#111827" : mode === "dusk" ? "#e6b29a" : mode === "dawn" ? "#f6d2b3" : "#dff4ff" }}>
+      <div className={`relative h-[440px] overflow-hidden transition-all duration-500 ${mode} ${zoomLevel === "house" ? "stage-house-view" : "stage-neighborhood-view"}`} style={{ background: "var(--solis-canvas)" }}>
         {zoomLevel === "house" ? <>
-          <div className="absolute right-4 top-4 z-10 flex items-center gap-1 rounded-full border border-white/30 bg-slate-950/30 px-2.5 py-1 text-[9px] text-white backdrop-blur"><Cloud className="h-3 w-3" />{grid.active_scenario === "CLOUD_DROP" ? "Cloud Drop • -60% yield" : "Sector C • Clear skies"}</div>
-          <IsometricHouse mode={mode} nodeKind={selected.kind} storm={grid.active_scenario === "CLOUD_DROP"} activeFlow={solar > 0 || activeTrade} />
+          <SkyWeatherWidget
+            mode={mode}
+            cloudCoverPct={grid.weather?.cloud_cover_pct ?? (grid.active_scenario === "CLOUD_DROP" ? 92 : 12)}
+            irradianceWm2={grid.weather?.irradiance_wm2 ?? (solar * 120)}
+            activeScenario={grid.active_scenario}
+            temperatureC={grid.weather?.temperature_c}
+          />
+          <IsometricHouse mode={mode} nodeKind={selected.kind} activeFlow={solar > 0 || activeTrade} />
           <svg viewBox="0 0 1000 440" className="pointer-events-none absolute inset-0 h-full w-full">
             <path d={pvLeader} fill="none" stroke="#f97316" strokeWidth="1.5" strokeDasharray="3 6" className={solar > 0 ? "conduit-flow" : ""} />
             <path d={loadLeader} fill="none" stroke="#06b6d4" strokeWidth="1.5" strokeDasharray="3 6" />

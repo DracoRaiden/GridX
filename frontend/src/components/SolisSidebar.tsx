@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import {
+  ArrowLeftRight,
   BookOpen,
   ChevronLeft,
   ChevronRight,
@@ -20,28 +21,28 @@ const items: Array<{
   id: DashboardView;
   label: string;
   icon: typeof LayoutDashboard;
-  adminOnly?: boolean;
+  roles: Array<"resident" | "manager">;
 }> = [
-  { id: "overview", label: "Dashboard", icon: LayoutDashboard },
-  { id: "simulator", label: "Try it Yourself", icon: Play },
-  { id: "nodes", label: "Control Center", icon: SlidersHorizontal, adminOnly: true },
-  { id: "agents", label: "Transaction History", icon: History },
-  { id: "bill-audit", label: "Electricity Bill", icon: FileText },
-  { id: "assistant", label: "Talk to Assistant", icon: Mic },
-  { id: "docs", label: "Help and Walkthrough", icon: BookOpen },
+  { id: "overview", label: "Dashboard", icon: LayoutDashboard, roles: ["resident"] },
+  { id: "simulator", label: "Try it Yourself", icon: Play, roles: ["resident"] },
+  { id: "nodes", label: "Control Center", icon: SlidersHorizontal, roles: ["manager"] },
+  { id: "agents", label: "Transaction History", icon: History, roles: ["resident", "manager"] },
+  { id: "bill-audit", label: "Electricity Bill", icon: FileText, roles: ["resident"] },
+  { id: "assistant", label: "Talk to Assistant", icon: Mic, roles: ["resident"] },
+  { id: "docs", label: "Help and Walkthrough", icon: BookOpen, roles: ["resident"] },
 ];
 
 export default function SolisSidebar({
   active,
   onNavigate,
-  resident = false,
+  role = "resident",
 }: {
   active: DashboardView;
   onNavigate: (view: DashboardView) => void;
-  resident?: boolean;
+  role?: "resident" | "manager";
 }) {
   const [collapsed, setCollapsed] = useState(false);
-  const visibleItems = items.filter((item) => !resident || !item.adminOnly);
+  const visibleItems = items.filter((item) => item.roles.includes(role));
 
   return (
     <aside
@@ -52,7 +53,7 @@ export default function SolisSidebar({
     >
       <Link
         href="/"
-        className="flex h-[72px] cursor-pointer items-center gap-3 border-b px-4"
+        className="flex h-[64px] cursor-pointer items-center gap-3 border-b px-4"
         style={{ borderColor: "var(--solis-border)" }}
         title="Echo-Grid home"
       >
@@ -62,7 +63,9 @@ export default function SolisSidebar({
         {!collapsed && (
           <span>
             <span className="block text-sm font-black tracking-[.14em]">echo-grid</span>
-            <span className="block text-[9px] solis-muted">Society Microgrid OS</span>
+            <span className="block text-[9px] solis-muted">
+              {role === "manager" ? "Society Manager" : "Residential User"}
+            </span>
           </span>
         )}
       </Link>
@@ -92,7 +95,17 @@ export default function SolisSidebar({
         ))}
       </nav>
 
-      <div className="border-t p-2" style={{ borderColor: "var(--solis-border)" }}>
+      <div className="space-y-1 border-t p-2" style={{ borderColor: "var(--solis-border)" }}>
+        <Link
+          href="/demo"
+          title="Switch Role"
+          className={`flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-xs solis-muted transition hover:bg-white/5 hover:text-orange-400 ${
+            collapsed ? "justify-center" : ""
+          }`}
+        >
+          <ArrowLeftRight className="h-4 w-4 shrink-0" />
+          {!collapsed && <span>Switch Role</span>}
+        </Link>
         <button
           type="button"
           onClick={() => setCollapsed((value) => !value)}
