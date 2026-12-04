@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
+  AlertTriangle,
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
@@ -121,6 +122,7 @@ function NumberField({
   min = 0,
   max = 500,
   step = 0.5,
+  highlighted = false,
   onChange,
 }: {
   label: string;
@@ -129,11 +131,27 @@ function NumberField({
   min?: number;
   max?: number;
   step?: number;
+  highlighted?: boolean;
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="block rounded-xl border p-3" style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}>
-      <span className="mb-2 block text-[10px] font-semibold solis-muted">{label}</span>
+    <label
+      className={`block rounded-xl border p-3 transition ${
+        highlighted ? "border-amber-400/80 ring-1 ring-amber-400/40" : ""
+      }`}
+      style={{
+        borderColor: highlighted ? undefined : "var(--solis-border)",
+        background: "var(--solis-canvas)",
+      }}
+    >
+      <span className="mb-2 flex items-center justify-between gap-1 text-[10px] font-semibold solis-muted">
+        <span>{label}</span>
+        {highlighted && (
+          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[8px] font-bold text-amber-400">
+            Enter manually
+          </span>
+        )}
+      </span>
       <span className="flex items-center gap-2">
         <input
           type="number"
@@ -365,6 +383,7 @@ export default function TryItYourselfPage({
   const [billGuardrailDefaults, setBillGuardrailDefaults] = useState<GuardrailValues | null>(null);
   const [guardrailOverrides, setGuardrailOverrides] = useState<Partial<GuardrailValues>>({});
   const [billLoading, setBillLoading] = useState(false);
+  const [missingSolarFields, setMissingSolarFields] = useState<{ systemKw: boolean; dailyProductionKwh: boolean } | null>(null);
   const [hasRun, setHasRun] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [cursor, setCursor] = useState(0);
@@ -416,6 +435,13 @@ export default function TryItYourselfPage({
       dailyConsumptionKwh: digitalTwinProfile.daily_consumption_kwh,
       source: "bill",
     }));
+    const missingSystem = !(digitalTwinProfile.system_kw > 0);
+    const missingYield = !(digitalTwinProfile.daily_production_kwh > 0);
+    setMissingSolarFields(
+      missingSystem || missingYield
+        ? { systemKw: missingSystem, dailyProductionKwh: missingYield }
+        : null
+    );
     setInputSource(`Bill estimate • ${digitalTwinProfile.utility_provider}`);
     setHasRun(false);
     setPlaying(false);
@@ -441,7 +467,15 @@ export default function TryItYourselfPage({
   };
 
   const updateProfileNumber = (field: NumericProfileField, value: string) => {
-    setProfile(current => ({ ...current, [field]: boundedNumber(value, FIELD_MAX[field]), source: "manual" }));
+    const parsed = boundedNumber(value, FIELD_MAX[field]);
+    setProfile(current => ({ ...current, [field]: parsed, source: "manual" }));
+    if ((field === "systemKw" || field === "dailyProductionKwh") && parsed > 0) {
+      setMissingSolarFields(current => {
+        if (!current) return null;
+        const next = { ...current, [field]: false };
+        return next.systemKw || next.dailyProductionKwh ? next : null;
+      });
+    }
     setInputSource("Your values");
     clearSimulation();
   };
@@ -462,6 +496,7 @@ export default function TryItYourselfPage({
     setInputSource("Demo values");
     setBillGuardrailDefaults(null);
     setGuardrailOverrides({});
+    setMissingSolarFields(null);
     setCloudy(false);
     clearSimulation();
     notify("Demo household values loaded");
@@ -472,10 +507,12 @@ export default function TryItYourselfPage({
     try {
       const bill = await scanBill({ file, sampleId });
       onDigitalTwinProfileChange?.(bill.digital_twin_profile);
+      const sysKw = bill.digital_twin_profile.system_kw;
+      const dailyYield = bill.digital_twin_profile.daily_production_kwh;
       setProfile(current => ({
         ...current,
-        systemKw: bill.digital_twin_profile.system_kw,
-        dailyProductionKwh: bill.digital_twin_profile.daily_production_kwh,
+        systemKw: sysKw,
+        dailyProductionKwh: dailyYield,
         dailyConsumptionKwh: bill.digital_twin_profile.daily_consumption_kwh,
         source: "bill",
       }));
@@ -487,7 +524,19 @@ export default function TryItYourselfPage({
       setGuardrailOverrides({});
       setInputSource(`Bill estimate • ${bill.digital_twin_profile.utility_provider}`);
       clearSimulation();
-      notify("Bill-based energy profile loaded into this simulation");
+
+      const missingSystem = !(sysKw > 0);
+      const missingYield = !(dailyYield > 0);
+      if (missingSystem || missingYield) {
+        setMissingSolarFields({ systemKw: missingSystem, dailyProductionKwh: missingYield });
+        notify(
+          "This bill did not include your solar system size or expected daily yield. Please enter them manually below.",
+          "error"
+        );
+      } else {
+        setMissingSolarFields(null);
+        notify("Bill-based energy profile loaded into this simulation");
+      }
     } catch (error) {
       notify(error instanceof Error ? error.message : "Bill scan failed", "error");
     } finally {
@@ -498,6 +547,13 @@ export default function TryItYourselfPage({
 
   const startSimulation = () => {
     if (!mode || billLoading) return;
+    if (missingSolarFields && (missingSolarFields.systemKw || missingSolarFields.dailyProductionKwh)) {
+      notify(
+        "Please enter your Solar system size and Expected daily solar yield (or click Keep 0 if non-solar) before running.",
+        "error"
+      );
+      return;
+    }
     setHasRun(true);
     setHorizon("24h");
     setShowAllTrades(false);
@@ -683,9 +739,36 @@ export default function TryItYourselfPage({
                   style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
                 />
               </label>
+              {missingSolarFields && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-[11px] leading-5 text-amber-200"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                    <div>
+                      <p className="font-bold text-amber-300">Solar system size or expected yield not found on this bill</p>
+                      <p className="mt-0.5 text-[10px] text-amber-200/85">
+                        Please manually enter your{" "}
+                        {missingSolarFields.systemKw && <b>Solar system size (kW)</b>}
+                        {missingSolarFields.systemKw && missingSolarFields.dailyProductionKwh && " and "}
+                        {missingSolarFields.dailyProductionKwh && <b>Expected daily solar yield (kWh/day)</b>}{" "}
+                        in the highlighted field{missingSolarFields.systemKw && missingSolarFields.dailyProductionKwh ? "s" : ""} below so the simulation can run.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMissingSolarFields(null)}
+                    className="cursor-pointer rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-[10px] font-bold text-amber-200 transition hover:bg-amber-500/25"
+                  >
+                    Keep 0 (No Solar)
+                  </button>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <NumberField label="Solar system size" value={profile.systemKw} unit="kW" max={FIELD_MAX.systemKw} onChange={value => updateProfileNumber("systemKw", value)} />
-                <NumberField label="Expected daily solar yield" value={profile.dailyProductionKwh} unit="kWh/day" max={FIELD_MAX.dailyProductionKwh} onChange={value => updateProfileNumber("dailyProductionKwh", value)} />
+                <NumberField label="Solar system size" value={profile.systemKw} unit="kW" max={FIELD_MAX.systemKw} highlighted={Boolean(missingSolarFields?.systemKw)} onChange={value => updateProfileNumber("systemKw", value)} />
+                <NumberField label="Expected daily solar yield" value={profile.dailyProductionKwh} unit="kWh/day" max={FIELD_MAX.dailyProductionKwh} highlighted={Boolean(missingSolarFields?.dailyProductionKwh)} onChange={value => updateProfileNumber("dailyProductionKwh", value)} />
                 <NumberField label="Daily household consumption" value={profile.dailyConsumptionKwh} unit="kWh/day" max={FIELD_MAX.dailyConsumptionKwh} onChange={value => updateProfileNumber("dailyConsumptionKwh", value)} />
                 <NumberField label="Battery storage capacity" value={profile.batteryKwh} unit="kWh" max={FIELD_MAX.batteryKwh} onChange={value => updateProfileNumber("batteryKwh", value)} />
                 <NumberField label="Starting battery charge" value={profile.startingBatteryPct} unit="%" max={100} step={1} onChange={value => updateProfileNumber("startingBatteryPct", value)} />
@@ -813,11 +896,28 @@ export default function TryItYourselfPage({
                       <div className="relative overflow-hidden rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-emerald-500/10 via-[var(--solis-panel)] to-cyan-500/10 p-4 sm:p-5">
                         <Sparkles className="absolute right-4 top-4 h-6 w-6 text-emerald-400/60" />
                         <p className="text-[9px] font-bold uppercase tracking-[.16em] text-emerald-500">{mode === "online" ? "Online vs normal net-metering" : "Offline net-metering baseline"}</p>
-                        <p className="mt-2 font-mono text-3xl font-black text-emerald-500">{pkr(selectedWindow.savingsPkr)}</p>
-                        <p className="mt-1 text-[10px] solis-muted">{horizon === "24h" ? "Net value saved in the modeled day" : "Projected net value saved over 7 repeated typical days"}</p>
+                        <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                          <p className="font-mono text-3xl font-black text-emerald-500">{pkr(selectedWindow.savingsPkr)}</p>
+                          <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[11px] font-bold text-emerald-400">
+                            ≈ {pkr(comparison.daily.savingsPkr * 30)}/month
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[10px] solis-muted">
+                          {horizon === "24h"
+                            ? `Net value saved in the modeled day • Est. ${pkr(comparison.daily.savingsPkr * 30)} across a 30-day month`
+                            : `Projected net value saved over 7 typical days • Est. ${pkr(comparison.daily.savingsPkr * 30)} across a 30-day month`}
+                        </p>
                         <div className="mt-4 grid grid-cols-2 gap-2 text-[9px]">
-                          <p className="rounded-lg border p-2.5" style={{ borderColor: "var(--solis-border)" }}>Net-metering position <b className="mt-1 block font-mono">{pkr(selectedWindow.totals.baselineNet, true)}</b></p>
-                          <p className="rounded-lg border p-2.5" style={{ borderColor: "var(--solis-border)" }}>Echo-GRID position <b className="mt-1 block font-mono">{pkr(selectedWindow.totals.actualNet, true)}</b></p>
+                          <p className="rounded-lg border p-2.5" style={{ borderColor: "var(--solis-border)" }}>
+                            Net-metering position
+                            <b className="mt-1 block font-mono text-xs">{pkr(selectedWindow.totals.baselineNet, true)}</b>
+                            <span className="mt-0.5 block font-mono text-[9px] solis-muted">≈ {pkr(comparison.daily.totals.baselineNet * 30, true)} / month</span>
+                          </p>
+                          <p className="rounded-lg border p-2.5" style={{ borderColor: "var(--solis-border)" }}>
+                            Echo-GRID position
+                            <b className="mt-1 block font-mono text-xs">{pkr(selectedWindow.totals.actualNet, true)}</b>
+                            <span className="mt-0.5 block font-mono text-[9px] text-emerald-400/90">≈ {pkr(comparison.daily.totals.actualNet * 30, true)} / month</span>
+                          </p>
                         </div>
                       </div>
                       <div className="grid grid-cols-2 gap-2">

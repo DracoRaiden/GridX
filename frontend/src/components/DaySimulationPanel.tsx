@@ -54,6 +54,7 @@ export default function DaySimulationPanel({
   const [step, setStep] = useState(0);
   const [running, setRunning] = useState(false);
   const [billLoading, setBillLoading] = useState(false);
+  const [missingSolarNotice, setMissingSolarNotice] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const appliedProfileRef = useRef<string | null>(null);
 
@@ -120,11 +121,16 @@ export default function DaySimulationPanel({
   const useDemoValues = () => {
     setInputs(DEMO_VALUES);
     setInputSource("Demo values");
+    setMissingSolarNotice(false);
     reset();
     notify("Demo household values loaded");
   };
   const updateInput = (field: keyof typeof inputs, value: string) => {
-    setInputs(current => ({ ...current, [field]: Math.max(0, Number(value) || 0) }));
+    const parsed = Math.max(0, Number(value) || 0);
+    setInputs(current => ({ ...current, [field]: parsed }));
+    if ((field === "systemKw" || field === "dailyProductionKwh") && parsed > 0) {
+      setMissingSolarNotice(false);
+    }
     setInputSource("Your values");
     reset();
   };
@@ -134,9 +140,11 @@ export default function DaySimulationPanel({
     try {
       const bill = await scanBill({ file, sampleId });
       onDigitalTwinProfileChange?.(bill.digital_twin_profile);
+      const sysKw = bill.digital_twin_profile.system_kw;
+      const dailyYield = bill.digital_twin_profile.daily_production_kwh;
       setInputs({
-        systemKw: bill.digital_twin_profile.system_kw,
-        dailyProductionKwh: bill.digital_twin_profile.daily_production_kwh,
+        systemKw: sysKw,
+        dailyProductionKwh: dailyYield,
         dailyConsumptionKwh: bill.digital_twin_profile.daily_consumption_kwh,
       });
       setBillGuardrailDefaults({
@@ -147,7 +155,16 @@ export default function DaySimulationPanel({
       setGuardrailOverrides({});
       setInputSource(`Bill estimate • ${bill.digital_twin_profile.utility_provider}`);
       reset();
-      notify("Bill totals and AI guardrails loaded into simulator");
+      if (!(sysKw > 0) || !(dailyYield > 0)) {
+        setMissingSolarNotice(true);
+        notify(
+          "This bill did not include your solar system size or expected daily yield. Please enter them manually.",
+          "error"
+        );
+      } else {
+        setMissingSolarNotice(false);
+        notify("Bill totals and AI guardrails loaded into simulator");
+      }
     } catch (error) {
       notify(error instanceof Error ? error.message : "Bill scan failed", "error");
     } finally {
@@ -185,6 +202,12 @@ export default function DaySimulationPanel({
               <div><h3 id="profile-title" className="text-sm font-bold">1. Set up a household</h3><p className="mt-1 text-[10px] solis-muted">{inputSource}</p></div>
               <button type="button" onClick={useDemoValues} className="cursor-pointer rounded-lg border px-3 py-2 text-[10px] font-semibold hover:border-orange-500/40 hover:text-orange-500" style={{ borderColor: "var(--solis-border)" }}>Use demo values</button>
             </div>
+            {missingSolarNotice && (
+              <div role="alert" className="flex items-start gap-2 rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 text-[10px] leading-4 text-amber-300">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <span>Solar system size or expected daily yield was not found on this bill. Please enter those values manually below before running.</span>
+              </div>
+            )}
             <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-1">
               {([
                 ["systemKw", "Solar system size", "kW"],

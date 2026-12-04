@@ -85,10 +85,13 @@ BILL_VISION_SYSTEM_PROMPT: str = (
     '  "peak_units_kwh": 0.0,\n'
     '  "off_peak_units_kwh": 0.0,\n'
     '  "exported_solar_kwh": 0.0,\n'
+    '  "system_kw": 0.0,\n'
+    '  "daily_production_kwh": 0.0,\n'
     '  "peak_tariff_pkr": 65.0,\n'
     '  "current_monthly_bill_pkr": 0.0\n'
     "}\n"
     "Use plain numbers (no commas, no 'Rs', no 'kWh'). "
+    "Extract system_kw and daily_production_kwh ONLY if explicitly printed on the bill (otherwise set them to 0.0). "
     "If exported solar units are not shown or 0, set exported_solar_kwh=0.0 and role='CONSUMER'. "
     "If exported solar units > 0, set role='PROSUMER'."
 )
@@ -616,10 +619,12 @@ def scan_and_audit_bill(
             mime_type or "image/png",
         )
         matched_sample = _match_bundled_sample_by_hash(file_bytes)
+        is_bundled_sample = matched_sample is not None
         fallback_extraction = matched_sample if matched_sample is not None else _default_generic_bill_fallback()
         source_tag = "uploaded_bill"
     elif sample_id:
         resolved_bytes, resolved_mime, fallback_extraction = get_sample_bill(sample_id)
+        is_bundled_sample = True
         source_tag = sample_id.strip().lower()
     else:
         raise ValueError(
@@ -668,6 +673,19 @@ def scan_and_audit_bill(
             ),
             2,
         )
+        extracted_system_kw = round(
+            _clamp(_parse_number(vlm_raw.get("system_kw"), 0.0), 0.0, 200.0),
+            2,
+        )
+        extracted_daily_production_kwh = round(
+            _clamp(_parse_number(vlm_raw.get("daily_production_kwh"), 0.0), 0.0, 500.0),
+            2,
+        )
+        if is_bundled_sample:
+            if extracted_system_kw <= 0.0:
+                extracted_system_kw = float(fallback_extraction.get("system_kw", 0.0))
+            if extracted_daily_production_kwh <= 0.0:
+                extracted_daily_production_kwh = float(fallback_extraction.get("daily_production_kwh", 0.0))
 
         # Reconcile total/peak/off-peak consistency if VLM omitted sub-breakdown
         if monthly_units_kwh <= 0.0 and (peak_units_kwh + off_peak_units_kwh) > 0.0:
@@ -693,16 +711,33 @@ def scan_and_audit_bill(
         exported_solar_kwh = float(fallback_extraction["exported_solar_kwh"])
         peak_tariff_pkr = float(fallback_extraction["peak_tariff_pkr"])
         current_monthly_bill_pkr = float(fallback_extraction["current_monthly_bill_pkr"])
+        extracted_system_kw = float(fallback_extraction.get("system_kw", 0.0)) if is_bundled_sample else 0.0
+        extracted_daily_production_kwh = (
+            float(fallback_extraction.get("daily_production_kwh", 0.0)) if is_bundled_sample else 0.0
+        )
 
     role = "PROSUMER" if exported_solar_kwh > 0.0 else "CONSUMER"
     daily_consumption_kwh = round(min(100.0, monthly_units_kwh / 30.0), 2)
-    daily_production_kwh = (
-        round(min(135.0, (monthly_units_kwh + exported_solar_kwh) / 30.0), 2)
-        if role == "PROSUMER"
-        else 0.0
-    )
+    if extracted_system_kw > 0.0 or extracted_daily_production_kwh > 0.0:
+        daily_production_kwh = (
+            round(min(135.0, extracted_daily_production_kwh), 2)
+            if extracted_daily_production_kwh > 0.0
+            else round(min(135.0, extracted_system_kw * 4.5), 2)
+        )
+        system_kw = (
+            round(min(100.0, extracted_system_kw), 2)
+            if extracted_system_kw > 0.0
+            else round(daily_production_kwh / 4.5, 2)
+        )
+    elif role == "PROSUMER":
+        daily_production_kwh = round(min(135.0, (monthly_units_kwh + exported_solar_kwh) / 30.0), 2)
+        system_kw = round(daily_production_kwh / 4.5, 2)
+    else:
+        daily_production_kwh = 0.0
+        system_kw = 0.0
+
     digital_twin_profile = {
-        "system_kw": round(daily_production_kwh / 4.5, 2),
+        "system_kw": system_kw,
         "daily_production_kwh": daily_production_kwh,
         "daily_consumption_kwh": daily_consumption_kwh,
         "utility_provider": provider,

@@ -38,6 +38,8 @@ SAMPLE_PROFILES: Dict[str, Dict[str, Any]] = {
         "consumer_name": "Zain Ahmed (House 14-A, Sector C)",
         "connection_type": "Residential 10kW Solar Villa (Swabi)",
         "role": "PROSUMER",
+        "system_kw": 10.0,
+        "daily_production_kwh": 45.0,
         "monthly_units_kwh": 420.0,
         "peak_units_kwh": 180.0,
         "off_peak_units_kwh": 240.0,
@@ -51,6 +53,7 @@ SAMPLE_PROFILES: Dict[str, Dict[str, Any]] = {
             ("Consumer Name", "Zain Ahmed (House 14-A, Sector C)"),
             ("Billing Month", "2026-06 (June 2026)"),
             ("Tariff Category", "A-1a(01) Domestic Solar Net-Billing (10kW)"),
+            ("Solar System & Daily Yield", "10.0 kW | Expected Yield: 45.0 kWh/day"),
             ("Monthly Consumed Units", "420 kWh  (Peak: 180 kWh | Off-Peak: 240 kWh)"),
             ("Exported Solar Surplus", "750 kWh"),
             ("Peak Grid Tariff", "65.0 PKR/kWh"),
@@ -68,14 +71,16 @@ SAMPLE_PROFILES: Dict[str, Dict[str, Any]] = {
         "banner_title": "LESCO - LAHORE ELECTRIC SUPPLY COMPANY",
         "banner_subtitle": "COMMERCIAL SUB-METER ELECTRICITY BILL (2026 PEAK TARIFF)",
         "accent_color": (25, 62, 118),  # Deep navy blue
-        "badge_text": "COMMERCIAL CONSUMER | NON-SOLAR SUB-METER",
+        "badge_text": "COMMERCIAL CONSUMER | 5kW SOLAR (SELF-CONSUMED)",
         "provider": "LESCO",
         "provider_full": "LESCO (Commercial Sub-Meter)",
         "billing_month": "2026-06",
         "reference_no": "24-11328-0591420-C",
         "consumer_name": "Ali Fabrication Works (Plaza Shop 4-B)",
-        "connection_type": "Commercial Workshop (Non-Solar)",
+        "connection_type": "Commercial Workshop (5kW Solar + Grid)",
         "role": "CONSUMER",
+        "system_kw": 5.0,
+        "daily_production_kwh": 22.5,
         "monthly_units_kwh": 750.0,
         "peak_units_kwh": 750.0,
         "off_peak_units_kwh": 0.0,
@@ -88,7 +93,8 @@ SAMPLE_PROFILES: Dict[str, Dict[str, Any]] = {
             ("Utility Provider", "LESCO (Commercial Sub-Meter)"),
             ("Consumer Name", "Ali Fabrication Works (Plaza Shop 4-B)"),
             ("Billing Month", "2026-06 (June 2026)"),
-            ("Tariff Category", "A-2a Commercial Workshop (Non-Solar)"),
+            ("Tariff Category", "A-2a Commercial Workshop (5kW Solar, 0 Export)"),
+            ("Solar System & Daily Yield", "5.0 kW | Expected Yield: 22.5 kWh/day"),
             ("Monthly Peak Units Consumed", "750 kWh  (Off-Peak: 0 kWh)"),
             ("Exported Solar Surplus", "0 kWh"),
             ("Peak Grid Tariff", "65.0 PKR/kWh"),
@@ -164,7 +170,7 @@ def _wrap_text(
 
 def _render_bill_png(profile: Dict[str, Any]) -> bytes:
     """Render a realistic, high-contrast Pakistani electricity bill PNG via Pillow."""
-    width, height = 1120, 1260
+    width, height = 1120, 1340
     img = Image.new("RGB", (width, height), (255, 255, 255))
     draw = ImageDraw.Draw(img)
 
@@ -292,6 +298,8 @@ def _build_fallback_extraction(profile: Dict[str, Any]) -> Dict[str, Any]:
         "billing_month": profile["billing_month"],
         "consumer_name": profile["consumer_name"],
         "role": profile["role"],
+        "system_kw": float(profile.get("system_kw", 0.0)),
+        "daily_production_kwh": float(profile.get("daily_production_kwh", 0.0)),
         "monthly_units_kwh": float(profile["monthly_units_kwh"]),
         "peak_units_kwh": float(profile["peak_units_kwh"]),
         "off_peak_units_kwh": float(profile["off_peak_units_kwh"]),
