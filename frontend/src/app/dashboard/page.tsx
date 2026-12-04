@@ -26,8 +26,8 @@ import {
   Zap,
 } from "lucide-react";
 import { isFirebaseConfigured } from "@/lib/firebase";
-import { clearSyncedBill, resolveHouseIdentity, useSyncedBill } from "@/lib/billSync";
-import { WEATHER_LOCATIONS, type BillAuditResponse, type DigitalTwinProfile, type WeatherLocation } from "@/types/grid";
+import { resolveHouseIdentity, clearSyncedBill, useSyncedBill } from "@/lib/billSync";
+import { WEATHER_LOCATIONS, type BillAuditResponse, type DigitalTwinProfile, type FirebaseRootState, type WeatherLocation } from "@/types/grid";
 import { useGridRealtime } from "@/hooks/useGridRealtime";
 import type { DashboardView } from "@/lib/dashboard";
 import type { ToastState } from "@/components/ToastBanner";
@@ -55,6 +55,7 @@ import ToastBanner from "@/components/ToastBanner";
 import DaySimulationPanel from "@/components/DaySimulationPanel";
 import DemoDocumentation from "@/components/DemoDocumentation";
 import VoiceCommandBar from "@/components/VoiceCommandBar";
+import GuidedTourOverlay, { type GuidedTourStep } from "@/components/GuidedTourOverlay";
 
 const viewTitles: Record<DashboardView, string> = {
   overview: "Dashboard",
@@ -89,6 +90,7 @@ const STATIC_FALLBACK_MONTH = "2026-01";
 
 export default function DashboardPage() {
   const realtime = useGridRealtime();
+  const refreshRealtime = realtime.refresh;
   const syncedBill = useSyncedBill();
   const [role, setRole] = useState<"resident" | "manager">("resident");
   const [view, setView] = useState<DashboardView>("overview");
@@ -100,6 +102,10 @@ export default function DashboardPage() {
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [billOpen, setBillOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [tourStartToken, setTourStartToken] = useState(0);
+  const [guidedTourActive, setGuidedTourActive] = useState(false);
+  const [guidedTourStep, setGuidedTourStep] = useState<GuidedTourStep | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [clockNow, setClockNow] = useState<Date>(STATIC_FALLBACK_NOW);
   const [clockHydrated, setClockHydrated] = useState(false);
@@ -119,33 +125,40 @@ export default function DashboardPage() {
   const handleBillAuditComplete = useCallback((result: BillAuditResponse) => {
     setDigitalTwinProfile(result.digital_twin_profile);
   }, []);
+  const handleTourStateChange = useCallback((active: boolean, step: GuidedTourStep | null) => {
+    setGuidedTourActive(active);
+    setGuidedTourStep(step);
+  }, []);
+  const handleTourRestore = useCallback((state: FirebaseRootState) => {
+    const cityKey = state.grid.weather?.city?.toLowerCase();
+    const restoredCity: Record<string, WeatherLocation> = {
+      swabi: "Swabi",
+      peshawar: "Peshawar",
+      lahore: "Lahore",
+      islamabad: "Islamabad",
+    };
+    if (cityKey && restoredCity[cityKey]) setWeatherLocation(restoredCity[cityKey]);
+  }, []);
 
   const handleManualRefresh = useCallback(async () => {
-    const res = await realtime.refresh();
-    setClockNow(new Date());
-    if (res.ok) {
+    try {
+      const res = await refreshRealtime();
+      setClockNow(new Date());
       notify(
         res.source === "firebase"
           ? "Pulled latest telemetry from smart device"
-          : res.source === "api"
-            ? "Synced latest device telemetry from server"
-            : "Device telemetry refreshed"
+          : "Synced latest device telemetry from server"
       );
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not refresh device telemetry.", "error");
     }
-  }, [realtime, notify]);
+  }, [refreshRealtime, notify]);
 
   const handleToggleAutoRefresh = useCallback(() => {
-    setAutoRefresh((prev) => {
-      const next = !prev;
-      if (next) {
-        void realtime.refresh().then(() => setClockNow(new Date()));
-        notify("Auto-sync enabled — pulling device data every 15s");
-      } else {
-        notify("Auto-sync paused");
-      }
-      return next;
-    });
-  }, [realtime, notify]);
+    const next = !autoRefresh;
+    setAutoRefresh(next);
+    notify(next ? "Auto-sync enabled — pulling device data every 15s" : "Auto-sync paused");
+  }, [autoRefresh, notify]);
 
   useEffect(() => {
     const now = new Date();
@@ -167,11 +180,29 @@ export default function DashboardPage() {
 
   useEffect(() => {
     if (!autoRefresh) return;
+    let active = true;
+    const pullLatest = async () => {
+      try {
+        await refreshRealtime();
+        if (active) setClockNow(new Date());
+      } catch (error) {
+        if (!active) return;
+        setAutoRefresh(false);
+        notify(
+          `Auto-sync stopped: ${error instanceof Error ? error.message : "Could not refresh device telemetry."}`,
+          "error"
+        );
+      }
+    };
+    void pullLatest();
     const poller = window.setInterval(() => {
-      void realtime.refresh().then(() => setClockNow(new Date()));
+      void pullLatest();
     }, 15000);
-    return () => window.clearInterval(poller);
-  }, [autoRefresh, realtime]);
+    return () => {
+      active = false;
+      window.clearInterval(poller);
+    };
+  }, [autoRefresh, notify, refreshRealtime]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -247,10 +278,10 @@ export default function DashboardPage() {
     setSelectedNodeId(nodeId);
     window.history.replaceState(null, "", `/dashboard?view=nodes&node=${encodeURIComponent(nodeId)}`);
   };
-  const goToView = (nextView: DashboardView) => {
+  const goToView = useCallback((nextView: DashboardView) => {
     setView(nextView);
     setBillOpen(false);
-  };
+  }, []);
   const handleBillSynced = useCallback((audit: BillAuditResponse) => {
     const targetNode = audit.target_house === "house_b" || (audit.role === "CONSUMER" && (audit.exported_solar_kwh ?? 0) <= 0)
       ? "house_b"
@@ -520,6 +551,11 @@ export default function DashboardPage() {
           theme={theme}
           onThemeToggle={() => setTheme(value => value === "dark" ? "light" : "dark")}
           onMenuOpen={() => setMobileMenuOpen(true)}
+          weatherLocation={weatherLocation}
+          onWeatherLocationChange={setWeatherLocation}
+          onGuidedTourStart={() => setTourStartToken(token => token + 1)}
+          guidedTourActive={guidedTourActive}
+          guidedTourStep={guidedTourStep}
         />
         <main className="mx-auto max-w-[1720px] space-y-4 p-3 pb-24 sm:p-4 sm:pb-24 md:pb-5 lg:p-5">
           {/* DASHBOARD: Residential User (House + Refresh -> Current Usage w/ Date & Period -> Chart Analysis -> Quick Actions -> Bill Sync) */}
@@ -867,6 +903,7 @@ export default function DashboardPage() {
                 notify={notify}
                 digitalTwinProfile={activeDigitalTwinProfile}
                 onDigitalTwinProfileChange={setDigitalTwinProfile}
+                pauseRequested={guidedTourActive || billOpen || voiceBusy}
                 houseName={residentDisplayName}
                 guardrails={{
                   minBatteryGuardrail:
@@ -896,8 +933,46 @@ export default function DashboardPage() {
                     title="Complete Society Transaction History"
                     subtitle="All P2P trades, agent decisions, and feeder events across the society network"
                     showAgentFilters
+                    spotlight={guidedTourStep === "AI_DISPATCH" || guidedTourStep === "GRID_GUARDIAN"}
                   />
-                  <section className="solis-card p-5"><div className="flex items-center gap-2"><Gauge className="h-4 w-4 text-orange-500" /><h2 className="text-sm font-bold">Grid-Guardian Diagnostics</h2></div><p className="mt-1 text-[10px] solis-muted">Kirchhoff balance and transformer thermal protection</p><div className="mt-5 rounded-xl border p-4" style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}><div className="flex items-baseline justify-between"><span className="text-xs solis-muted">Transformer Load</span><strong className={`font-mono text-2xl ${realtime.grid.transformer_load_pct >= 80 ? "text-red-500" : realtime.grid.transformer_load_pct >= 70 ? "text-amber-500" : "text-emerald-500"}`}>{realtime.grid.transformer_load_pct.toFixed(1)}%</strong></div><div className="mt-3 h-2 overflow-hidden rounded-full" style={{ background: "var(--solis-border)" }}><div className={`h-full rounded-full ${realtime.grid.transformer_load_pct >= 80 ? "bg-red-500" : realtime.grid.transformer_load_pct >= 70 ? "bg-amber-500" : "bg-emerald-500"}`} style={{ width: `${Math.min(100, realtime.grid.transformer_load_pct)}%` }} /></div><p className="mt-2 text-[9px] solis-muted">Thermal threshold: {realtime.grid.transformer_cap_pct.toFixed(1)}%</p></div><div className={`mt-3 rounded-xl border p-4 ${realtime.grid.kunda_alert.detected ? "border-red-500/30 bg-red-500/5" : ""}`} style={!realtime.grid.kunda_alert.detected ? { borderColor: "var(--solis-border)" } : undefined}><p className={`text-xs font-bold ${realtime.grid.kunda_alert.detected ? "text-red-500" : "text-emerald-500"}`}>{realtime.grid.kunda_alert.detected ? "KUNDA THEFT DETECTED" : "Kirchhoff audit clear"}</p><p className="mt-1 text-[10px] solis-muted">{realtime.grid.kunda_alert.detected ? `${realtime.grid.kunda_alert.leak_kw.toFixed(2)} kW leak • ${realtime.grid.kunda_alert.isolated_node || "Node isolated"} • ${realtime.grid.kunda_alert.explanation}` : "No live leakage alert reported by the Grid-Guardian."}</p></div><div className="mt-3"><StakeholderCards houses={realtime.houses} trade={realtime.activeTrade} houseNameOverrides={houseNameOverrides} /></div></section>
+                  <section
+                    data-tour-target="guardian-diagnostics"
+                    className={`solis-card p-5 ${guidedTourStep === "GRID_GUARDIAN" ? "relative z-50 ring-2 ring-cyan-400 ring-offset-2 ring-offset-slate-950" : ""}`}
+                  >
+                    <div className="flex items-center gap-2"><Gauge className="h-4 w-4 text-orange-500" /><h2 className="text-sm font-bold">Grid-Guardian Diagnostics</h2></div>
+                    <p className="mt-1 text-[10px] solis-muted">Kirchhoff balance and transformer thermal protection</p>
+                    <div className="mt-5 rounded-xl border p-4" style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}>
+                      <div className="flex items-baseline justify-between">
+                        <span className="text-xs solis-muted">Transformer Load</span>
+                        <strong className={`font-mono text-2xl ${realtime.grid.transformer_load_pct >= 80 ? "text-red-500" : realtime.grid.transformer_load_pct >= 70 ? "text-amber-500" : "text-emerald-500"}`}>{realtime.grid.transformer_load_pct.toFixed(1)}%</strong>
+                      </div>
+                      <div className="mt-3 h-2 overflow-hidden rounded-full" style={{ background: "var(--solis-border)" }}>
+                        <div className={`h-full rounded-full ${realtime.grid.transformer_load_pct >= 80 ? "bg-red-500" : realtime.grid.transformer_load_pct >= 70 ? "bg-amber-500" : "bg-emerald-500"}`} style={{ width: `${Math.min(100, realtime.grid.transformer_load_pct)}%` }} />
+                      </div>
+                      <p className="mt-2 text-[9px] solis-muted">Thermal threshold: {realtime.grid.transformer_cap_pct.toFixed(1)}%</p>
+                    </div>
+                    <div className={`mt-3 rounded-xl border p-4 ${realtime.grid.kunda_alert.detected ? "border-red-500/30 bg-red-500/5" : ""}`} style={!realtime.grid.kunda_alert.detected ? { borderColor: "var(--solis-border)" } : undefined}>
+                      <p className={`text-xs font-bold ${realtime.grid.kunda_alert.detected ? "text-red-500" : "text-emerald-500"}`}>{realtime.grid.kunda_alert.detected ? "KUNDA THEFT DETECTED" : "Kirchhoff audit clear"}</p>
+                      <p className="mt-1 text-[10px] solis-muted">{realtime.grid.kunda_alert.detected ? `${realtime.grid.kunda_alert.leak_kw.toFixed(2)} kW leak • ${realtime.grid.kunda_alert.isolated_node || "Node isolated"} • ${realtime.grid.kunda_alert.explanation}` : "No live leakage alert reported by the Grid-Guardian."}</p>
+                    </div>
+                    <div className="mt-3 rounded-xl border p-4" style={{ borderColor: "var(--solis-border)" }}>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[10px] font-bold uppercase tracking-wider">Dispatch tickets</p>
+                        <span className="text-[9px] solis-muted">{realtime.dispatchTickets.length}/10 retained</span>
+                      </div>
+                      {realtime.dispatchTickets.length ? (
+                        <ul className="mt-2 space-y-2">
+                          {realtime.dispatchTickets.map(ticket => (
+                            <li key={ticket.incident_id} className="flex flex-wrap items-start justify-between gap-2 text-[9px]">
+                              <span><b>{ticket.incident_type}</b> · {ticket.details}</span>
+                              <span className={ticket.status === "ACTIVE" ? "font-bold text-rose-500" : "text-emerald-500"}>{ticket.status}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : <p className="mt-2 text-[9px] solis-muted">No grid incidents have been ticketed.</p>}
+                    </div>
+                    <div className="mt-3"><StakeholderCards houses={realtime.houses} trade={realtime.activeTrade} houseNameOverrides={houseNameOverrides} /></div>
+                  </section>
                 </div>
               </>
             ) : (
@@ -908,6 +983,7 @@ export default function DashboardPage() {
                   subtitle="Showing only trades, donations, bill audits, and assistant actions carried out by your household"
                   showAgentFilters={false}
                   emptyMessage="No personal transactions yet. Your P2P energy sales, purchases, donations, and guardrail updates will appear here."
+                  spotlight={guidedTourStep === "AI_DISPATCH" || guidedTourStep === "GRID_GUARDIAN"}
                 />
               </div>
             )
@@ -941,11 +1017,27 @@ export default function DashboardPage() {
           )}
 
           {isResident && view === "assistant" && (
-            <VoiceCommandBar notify={notify} houseName={residentDisplayName} />
+            <VoiceCommandBar
+              notify={notify}
+              houseName={residentDisplayName}
+              onBusyChange={setVoiceBusy}
+            />
           )}
         </main>
       </div>
       {view !== "bill-audit" && <BillScannerModal open={billOpen} onClose={() => setBillOpen(false)} notify={notify} onAuditComplete={handleBillAuditComplete} onSynced={handleBillSynced} />}
+      <GuidedTourOverlay
+        startToken={tourStartToken}
+        currentView={view}
+        activeTrade={realtime.activeTrade}
+        logs={realtime.logs}
+        dispatchTickets={realtime.dispatchTickets}
+        onNavigate={goToView}
+        onWeatherLocationChange={setWeatherLocation}
+        onTourStateChange={handleTourStateChange}
+        onRestoreComplete={handleTourRestore}
+        notify={notify}
+      />
       <ToastBanner toast={toast} onClose={() => setToast(null)} />
     </div>
   );

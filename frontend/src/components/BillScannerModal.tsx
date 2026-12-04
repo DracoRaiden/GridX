@@ -21,6 +21,7 @@ import {
   Zap,
 } from "lucide-react";
 import { scanBill } from "@/lib/api";
+import { useActionCooldown } from "@/hooks/useActionCooldown";
 import { parseConsumerName, saveSyncedBill } from "@/lib/billSync";
 import type { BillAuditResponse } from "@/types/grid";
 
@@ -49,11 +50,14 @@ export default function BillScannerModal({
   const [loadingLabel, setLoadingLabel] = useState("Auditing bill...");
   const [result, setResult] = useState<BillAuditResponse | null>(null);
   const [synced, setSynced] = useState(false);
+  const { remainingSeconds, startCooldown } = useActionCooldown();
 
   if (!open) return null;
 
   const submit = async (params: { file?: File; sampleId?: "pesco_1" | "lesco_1" }, label: string) => {
+    if (loading || remainingSeconds > 0) return;
     setLoading(true);
+    startCooldown(8);
     setLoadingLabel(label);
     setSynced(false);
     try {
@@ -258,7 +262,7 @@ export default function BillScannerModal({
               <button
                 type="button"
                 onClick={() => file && submit({ file }, "Auditing uploaded bill...")}
-                disabled={!file || loading}
+                disabled={!file || loading || remainingSeconds > 0}
                 className="mt-4 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 py-3 text-xs font-bold text-white shadow-lg shadow-orange-500/20 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {loading ? (
@@ -269,7 +273,7 @@ export default function BillScannerModal({
                 ) : (
                   <>
                     <Sparkles className="h-4 w-4" />
-                    <span>Audit Uploaded Bill &amp; View Full Report</span>
+                    <span>{remainingSeconds > 0 ? `Scan available in ${remainingSeconds}s` : "Audit Uploaded Bill & View Full Report"}</span>
                     <ArrowRight className="h-4 w-4" />
                   </>
                 )}
@@ -288,7 +292,7 @@ export default function BillScannerModal({
                 <button
                   type="button"
                   onClick={() => submit({ sampleId: "pesco_1" }, "Auditing PESCO 10kW Solar Bill...")}
-                  disabled={loading}
+                  disabled={loading || remainingSeconds > 0}
                   className="group flex cursor-pointer items-start gap-3 rounded-xl border border-emerald-500/25 bg-gradient-to-br from-emerald-500/10 via-teal-500/5 to-transparent p-3.5 text-left transition hover:border-emerald-400/70 hover:from-emerald-500/15 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-500/15 text-emerald-400 transition group-hover:scale-105">
@@ -296,7 +300,7 @@ export default function BillScannerModal({
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-bold text-emerald-400">PESCO 10kW Solar Bill</p>
+                      <p className="text-xs font-bold text-emerald-400">{remainingSeconds > 0 ? `Wait ${remainingSeconds}s to scan` : "PESCO 10kW Solar Bill"}</p>
                       <ArrowRight className="h-3.5 w-3.5 text-emerald-400 opacity-60 transition group-hover:translate-x-0.5 group-hover:opacity-100" />
                     </div>
                     <p className="mt-0.5 text-[10px] solis-muted">
@@ -310,7 +314,7 @@ export default function BillScannerModal({
                   onClick={() =>
                     submit({ sampleId: "lesco_1" }, "Auditing LESCO Commercial Workshop Bill...")
                   }
-                  disabled={loading}
+                  disabled={loading || remainingSeconds > 0}
                   className="group flex cursor-pointer items-start gap-3 rounded-xl border border-orange-500/25 bg-gradient-to-br from-orange-500/10 via-amber-500/5 to-transparent p-3.5 text-left transition hover:border-orange-400/70 hover:from-orange-500/15 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-orange-500/15 text-orange-400 transition group-hover:scale-105">
@@ -318,7 +322,7 @@ export default function BillScannerModal({
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-bold text-orange-400">LESCO Commercial Workshop</p>
+                      <p className="text-xs font-bold text-orange-400">{remainingSeconds > 0 ? `Wait ${remainingSeconds}s to scan` : "LESCO Commercial Workshop"}</p>
                       <ArrowRight className="h-3.5 w-3.5 text-orange-400 opacity-60 transition group-hover:translate-x-0.5 group-hover:opacity-100" />
                     </div>
                     <p className="mt-0.5 text-[10px] solis-muted">

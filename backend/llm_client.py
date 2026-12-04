@@ -736,6 +736,7 @@ class GroqLLMClient:
         total_turns = max(1, int(max_rounds)) + 1
         called_tools: set[str] = set()
         expected_tools: set[str] = set(tool_registry.keys())
+        tool_call_receipts: List[Dict[str, Any]] = []
 
         for turn_idx in range(total_turns):
             # Disable tools once all registered tools have been called or tool rounds are spent.
@@ -788,10 +789,24 @@ class GroqLLMClient:
 
                 for tc in tool_calls:
                     called_tools.add(tc.function.name)
+                    try:
+                        tool_inputs = json.loads(tc.function.arguments or "{}")
+                    except json.JSONDecodeError:
+                        tool_inputs = {}
                     tool_result = self._execute_local_tool(
                         tc.function.name,
                         tc.function.arguments,
                         tool_registry,
+                    )
+                    tool_call_receipts.append(
+                        {
+                            "tool_name": str(tc.function.name),
+                            "inputs": tool_inputs if isinstance(tool_inputs, dict) else {},
+                            "outputs": tool_result,
+                            "status": "error"
+                            if isinstance(tool_result, dict) and "error" in tool_result
+                            else "success",
+                        }
                     )
                     messages.append(
                         {
@@ -804,6 +819,7 @@ class GroqLLMClient:
 
             parsed = _extract_json_object(getattr(msg, "content", None))
             if parsed is not None:
+                parsed["_tool_call_receipts"] = tool_call_receipts
                 return parsed
 
             # If text wasn't valid JSON and another turn remains, nudge once cleanly

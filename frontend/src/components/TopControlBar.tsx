@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Menu, Moon, RotateCcw, Sun, SunMedium } from "lucide-react";
+import { Menu, Moon, RotateCcw, Sparkles, Sun, SunMedium } from "lucide-react";
 import { resetSim } from "@/lib/api";
-import type { GridState } from "@/types/grid";
+import type { GridState, WeatherLocation } from "@/types/grid";
 import WeatherPill from "./WeatherPill";
 
 interface Props {
@@ -13,6 +13,11 @@ interface Props {
   theme: "dark" | "light";
   onThemeToggle: () => void;
   onMenuOpen?: () => void;
+  weatherLocation: WeatherLocation;
+  onWeatherLocationChange: (location: WeatherLocation) => void;
+  onGuidedTourStart: () => void;
+  guidedTourActive: boolean;
+  guidedTourStep: string | null;
 }
 
 export default function TopControlBar({
@@ -22,6 +27,11 @@ export default function TopControlBar({
   theme,
   onThemeToggle,
   onMenuOpen,
+  weatherLocation,
+  onWeatherLocationChange,
+  onGuidedTourStart,
+  guidedTourActive,
+  guidedTourStep,
 }: Props) {
   const [resetLoading, setResetLoading] = useState(false);
   const hour = Number(grid.sim_time.slice(0, 2));
@@ -83,14 +93,29 @@ export default function TopControlBar({
           <span className="text-[8px] solis-muted">STEP {grid.step_index}/48</span>
         </div>
 
-        <div className="hidden sm:block">
-          <WeatherPill weather={grid.weather} notify={notify} />
+        <div
+          data-tour-target="weather"
+          className={`hidden sm:block ${guidedTourStep === "LIVE_WEATHER" ? "relative z-50 rounded-lg ring-2 ring-cyan-400 ring-offset-2 ring-offset-slate-950" : ""}`}
+        >
+          <WeatherPill
+            weather={grid.weather}
+            notify={notify}
+            city={weatherLocation}
+            onCityChange={onWeatherLocationChange}
+          />
         </div>
       </div>
 
       <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2">
-        <div className="sm:hidden">
-          <WeatherPill weather={grid.weather} notify={notify} />
+        <div
+          className={`sm:hidden ${guidedTourStep === "LIVE_WEATHER" ? "relative z-50 rounded-lg ring-2 ring-cyan-400 ring-offset-2 ring-offset-slate-950" : ""}`}
+        >
+          <WeatherPill
+            weather={grid.weather}
+            notify={notify}
+            city={weatherLocation}
+            onCityChange={onWeatherLocationChange}
+          />
         </div>
 
         <span
@@ -109,6 +134,22 @@ export default function TopControlBar({
           style={{ borderColor: "var(--solis-border)" }}
         >
           <RotateCcw className={`h-3.5 w-3.5 ${resetLoading ? "animate-spin" : ""}`} />
+        </button>
+
+        <button
+          type="button"
+          onClick={onGuidedTourStart}
+          disabled={guidedTourActive}
+          data-tour-target="guided-tour-button"
+          aria-label="Start Guided Tour"
+          className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-2 text-[9px] font-bold transition disabled:cursor-default sm:h-8 sm:px-2.5 ${
+            guidedTourStep ? "border-cyan-400/60 bg-cyan-400/10 text-cyan-300" : "border-orange-500/30 text-orange-500 hover:bg-orange-500/10"
+          }`}
+          style={{ borderColor: guidedTourStep ? undefined : "var(--solis-border)" }}
+        >
+          <Sparkles className="h-3.5 w-3.5 shrink-0" />
+          <span className="hidden sm:inline">{guidedTourActive ? (guidedTourStep ? "Guided Tour Live" : "Tour Review") : "Guided Tour"}</span>
+          <span className="sm:hidden">{guidedTourActive ? (guidedTourStep ? "Live" : "Review") : "Tour"}</span>
         </button>
 
         <button

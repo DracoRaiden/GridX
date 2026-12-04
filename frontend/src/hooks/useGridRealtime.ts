@@ -4,7 +4,15 @@ import { useCallback, useEffect, useState } from "react";
 import { get, limitToLast, onValue, query, ref } from "firebase/database";
 import { fetchLiveState } from "@/lib/api";
 import { getRealtimeDb } from "@/lib/firebase";
-import type { ActiveTrade, AgentLog, FirebaseRootState, GridState, HousesState, SocietyMetrics } from "@/types/grid";
+import type {
+  ActiveTrade,
+  AgentLog,
+  DispatchTicket,
+  FirebaseRootState,
+  GridState,
+  HousesState,
+  SocietyMetrics,
+} from "@/types/grid";
 
 const baselineGrid: GridState = {
   sim_time: "06:00", step_index: 0, wapda_tariff_pkr: 65, solar_export_pkr: 11,
@@ -32,12 +40,23 @@ function parseLogsMap(value: Record<string, AgentLog> | null | undefined): Agent
     .map(([key, entry]) => ({ ...entry, id: key }));
 }
 
+function parseDispatchTickets(
+  value: DispatchTicket[] | Record<string, DispatchTicket> | null | undefined
+): DispatchTicket[] {
+  const tickets = Array.isArray(value) ? value : Object.values(value ?? {});
+  return tickets
+    .filter((ticket): ticket is DispatchTicket => Boolean(ticket?.incident_id))
+    .sort((left, right) => right.created_at.localeCompare(left.created_at))
+    .slice(0, 10);
+}
+
 export function useGridRealtime() {
   const [grid, setGrid] = useState<GridState>(baselineGrid);
   const [houses, setHouses] = useState<HousesState>(baselineHouses);
   const [societyMetrics, setSocietyMetrics] = useState<SocietyMetrics>(baselineMetrics);
   const [activeTrade, setActiveTrade] = useState<ActiveTrade>(baselineTrade);
   const [logs, setLogs] = useState<AgentLog[]>([]);
+  const [dispatchTickets, setDispatchTickets] = useState<DispatchTicket[]>([]);
   const [firebaseConnected, setFirebaseConnected] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -55,6 +74,7 @@ export function useGridRealtime() {
     if (root.society_metrics) setSocietyMetrics({ ...baselineMetrics, ...root.society_metrics });
     if (root.active_trade) setActiveTrade({ ...baselineTrade, ...root.active_trade });
     if (root.logs) setLogs(parseLogsMap(root.logs));
+    if (root.dispatch_tickets) setDispatchTickets(parseDispatchTickets(root.dispatch_tickets));
     setLastUpdatedAt(new Date().toISOString());
   }, []);
 
@@ -80,23 +100,30 @@ export function useGridRealtime() {
     subscriptions.push(onValue(query(ref(db, "logs"), limitToLast(25)), snap => {
       setLogs(parseLogsMap(snap.val() as Record<string, AgentLog> | null));
     }));
+    subscriptions.push(onValue(ref(db, "dispatch_tickets"), snap => {
+      setDispatchTickets(
+        parseDispatchTickets(snap.val() as DispatchTicket[] | Record<string, DispatchTicket> | null)
+      );
+    }));
     subscriptions.push(onValue(ref(db, ".info/connected"), snap => setFirebaseConnected(snap.val() === true)));
 
     return () => subscriptions.forEach(unsubscribe => unsubscribe());
   }, []);
 
-  const refresh = useCallback(async (): Promise<{ ok: boolean; syncedAt: string; source: "firebase" | "api" | "local" }> => {
+  const refresh = useCallback(async (): Promise<{ ok: true; syncedAt: string; source: "firebase" | "api" }> => {
     setIsRefreshing(true);
     try {
       const db = getRealtimeDb();
+      let firebaseError: unknown;
       if (db) {
         try {
-          const [gridSnap, housesSnap, metricsSnap, tradeSnap, logsSnap] = await Promise.all([
+          const [gridSnap, housesSnap, metricsSnap, tradeSnap, logsSnap, ticketsSnap] = await Promise.all([
             get(ref(db, "grid")),
             get(ref(db, "houses")),
             get(ref(db, "society_metrics")),
             get(ref(db, "active_trade")),
             get(query(ref(db, "logs"), limitToLast(25))),
+            get(ref(db, "dispatch_tickets")),
           ]);
           const hasData = gridSnap.exists() || housesSnap.exists();
           if (hasData) {
@@ -106,27 +133,28 @@ export function useGridRealtime() {
               society_metrics: metricsSnap.val() ?? undefined,
               active_trade: tradeSnap.val() ?? undefined,
               logs: logsSnap.val() ?? undefined,
+              dispatch_tickets: parseDispatchTickets(
+                ticketsSnap.val() as DispatchTicket[] | Record<string, DispatchTicket> | null
+              ),
             });
             return { ok: true, syncedAt: new Date().toISOString(), source: "firebase" };
           }
-        } catch {
-          // Fall through to backend API pull
+        } catch (error) {
+          firebaseError = error;
         }
       }
 
       try {
         const res = await fetchLiveState();
-        if (res?.state) {
-          applyRootState(res.state);
-          return { ok: true, syncedAt: new Date().toISOString(), source: "api" };
-        }
-      } catch {
-        // Fallback to marking local telemetry timestamp
+        if (!res.state) throw new Error("Backend returned no live state.");
+        applyRootState(res.state);
+        return { ok: true, syncedAt: new Date().toISOString(), source: "api" };
+      } catch (error) {
+        const apiMessage = error instanceof Error ? error.message : "Unknown backend refresh error";
+        const firebaseMessage =
+          firebaseError instanceof Error ? ` Firebase refresh also failed: ${firebaseError.message}` : "";
+        throw new Error(`Could not refresh telemetry: ${apiMessage}.${firebaseMessage}`);
       }
-
-      const syncedAt = new Date().toISOString();
-      setLastUpdatedAt(syncedAt);
-      return { ok: true, syncedAt, source: "local" };
     } finally {
       setIsRefreshing(false);
     }
@@ -138,6 +166,7 @@ export function useGridRealtime() {
     societyMetrics,
     activeTrade,
     logs,
+    dispatchTickets,
     firebaseConnected,
     lastUpdatedAt,
     isRefreshing,

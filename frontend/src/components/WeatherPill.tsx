@@ -3,18 +3,20 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Cloud, CloudSun, Loader2, MapPin, Sun } from "lucide-react";
 import { setLocation } from "@/lib/api";
-import type { CityId, WeatherSnapshot } from "@/types/grid";
+import type { CityId, WeatherLocation, WeatherSnapshot } from "@/types/grid";
 
 interface Props {
   weather?: WeatherSnapshot | null;
   notify: (message: string, type?: "success" | "error") => void;
+  city?: WeatherLocation;
+  onCityChange?: (city: WeatherLocation) => void;
 }
 
-const CITY_OPTIONS: ReadonlyArray<{ id: CityId; label: string; short: string }> = [
-  { id: "swabi", label: "Swabi (KP)", short: "Swabi" },
-  { id: "peshawar", label: "Peshawar (KP)", short: "Peshawar" },
-  { id: "islamabad", label: "Islamabad", short: "Islamabad" },
-  { id: "lahore", label: "Lahore", short: "Lahore" },
+const CITY_OPTIONS: ReadonlyArray<{ id: CityId; label: string; name: WeatherLocation; short: string }> = [
+  { id: "swabi", label: "Swabi (KP)", name: "Swabi", short: "Swabi" },
+  { id: "peshawar", label: "Peshawar (KP)", name: "Peshawar", short: "Peshawar" },
+  { id: "islamabad", label: "Islamabad", name: "Islamabad", short: "Islamabad" },
+  { id: "lahore", label: "Lahore", name: "Lahore", short: "Lahore" },
 ];
 
 function isCityId(value: string | undefined): value is CityId {
@@ -33,14 +35,16 @@ function WeatherConditionIcon({ cloudPct }: { cloudPct: number }) {
   return <Cloud className="h-3.5 w-3.5 shrink-0 text-slate-400" />;
 }
 
-export default function WeatherPill({ weather, notify }: Props) {
+export default function WeatherPill({ weather, notify, city = "Swabi", onCityChange }: Props) {
   const [open, setOpen] = useState(false);
   const [pendingTarget, setPendingTarget] = useState<string | null>(null);
   const [localWeather, setLocalWeather] = useState<WeatherSnapshot | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const activeWeather = weather ?? localWeather;
-  const activeCity: CityId = isCityId(activeWeather?.city) ? activeWeather.city : "swabi";
+  const activeCity: CityId = isCityId(activeWeather?.city)
+    ? activeWeather.city
+    : CITY_OPTIONS.find(option => option.name === city)?.id ?? "swabi";
   const isLiveMode = activeWeather ? activeWeather.source === "open-meteo-live" : true;
   const isClearSkyDemo = activeWeather?.source === "clear-sky-demo";
   const isBusy = pendingTarget !== null;
@@ -69,6 +73,7 @@ export default function WeatherPill({ weather, notify }: Props) {
     try {
       const response = await setLocation(city, useLiveWeather);
       setLocalWeather(response.weather);
+      onCityChange?.(CITY_OPTIONS.find(option => option.id === response.city)?.name ?? "Swabi");
       const modeLabel = response.weather.source === "open-meteo-live" ? "Live Open-Meteo" : "Clear-Sky Demo";
       const cityShort = getShortCityName(response.weather);
       notify(
