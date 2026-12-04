@@ -52,7 +52,7 @@ import AgentReasoningTerminal from "@/components/AgentReasoningTerminal";
 import StakeholderCards from "@/components/StakeholderCards";
 import BillScannerModal from "@/components/BillScannerModal";
 import ToastBanner from "@/components/ToastBanner";
-import DaySimulationPanel from "@/components/DaySimulationPanel";
+import TryItYourselfPage from "@/components/TryItYourselfPage";
 import DemoDocumentation from "@/components/DemoDocumentation";
 import VoiceCommandBar from "@/components/VoiceCommandBar";
 import GuidedTourOverlay, { type GuidedTourStep } from "@/components/GuidedTourOverlay";
@@ -905,7 +905,7 @@ export default function DashboardPage() {
           {/* Keep Try it Yourself mounted across tabs for Residential Users so the day demo runs asynchronously without resetting */}
           {isResident && (
             <div className={view === "simulator" ? "block" : "hidden"} aria-hidden={view !== "simulator"}>
-              <DaySimulationPanel
+              <TryItYourselfPage
                 notify={notify}
                 digitalTwinProfile={activeDigitalTwinProfile}
                 onDigitalTwinProfileChange={setDigitalTwinProfile}
