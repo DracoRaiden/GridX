@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ArrowDownLeft,
@@ -268,11 +268,14 @@ export default function DashboardPage() {
     return () => window.clearTimeout(timeout);
   }, [toast]);
 
+  const managerStageRef = useRef<HTMLDivElement | null>(null);
+
   const inspectNode = (nodeId: string) => {
     setSelectedNodeId(nodeId);
     setZoomLevel("house");
     setView("nodes");
     window.history.replaceState(null, "", `/dashboard?view=nodes&node=${encodeURIComponent(nodeId)}`);
+    managerStageRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
   const selectNeighborhoodNode = (nodeId: string) => {
     setSelectedNodeId(nodeId);
@@ -696,6 +699,7 @@ export default function DashboardPage() {
                       <button
                         key={id}
                         type="button"
+                        aria-pressed={usageGranularity === id}
                         onClick={() => setUsageGranularity(id)}
                         className={`cursor-pointer rounded-lg px-3.5 py-2 text-xs font-bold transition sm:py-1.5 ${
                           usageGranularity === id
@@ -875,17 +879,19 @@ export default function DashboardPage() {
                   </article>
                 ))}
               </section>
-              <HouseMicrogridStage
-                grid={realtime.grid}
-                houses={realtime.houses}
-                trade={realtime.activeTrade}
-                selectedNodeId={selectedNodeId}
-                zoomLevel={zoomLevel}
-                firebaseConnected={realtime.firebaseConnected}
-                onSelectNode={selectNeighborhoodNode}
-                onZoomLevelChange={setZoomLevel}
-                houseNameOverrides={houseNameOverrides}
-              />
+              <div ref={managerStageRef} className="scroll-mt-20">
+                <HouseMicrogridStage
+                  grid={realtime.grid}
+                  houses={realtime.houses}
+                  trade={realtime.activeTrade}
+                  selectedNodeId={selectedNodeId}
+                  zoomLevel={zoomLevel}
+                  firebaseConnected={realtime.firebaseConnected}
+                  onSelectNode={selectNeighborhoodNode}
+                  onZoomLevelChange={setZoomLevel}
+                  houseNameOverrides={houseNameOverrides}
+                />
+              </div>
               <SocietyNodeTable
                 grid={realtime.grid}
                 houses={realtime.houses}

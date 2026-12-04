@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import {
   ArrowLeft,
@@ -51,6 +51,15 @@ export default function BillScannerModal({
   const [result, setResult] = useState<BillAuditResponse | null>(null);
   const [synced, setSynced] = useState(false);
   const { remainingSeconds, startCooldown } = useActionCooldown();
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -131,6 +140,7 @@ export default function BillScannerModal({
           ? "relative w-full"
           : "fixed inset-0 z-[70] grid place-items-center bg-slate-950/80 p-2 backdrop-blur-md sm:p-4"
       }
+      onClick={!inline ? (event) => { if (event.target === event.currentTarget) onClose(); } : undefined}
       role="dialog"
       aria-modal={!inline}
     >

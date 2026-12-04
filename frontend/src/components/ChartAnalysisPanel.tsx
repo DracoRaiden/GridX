@@ -262,6 +262,7 @@ export default function ChartAnalysisPanel({
               <button
                 key={series.key}
                 type="button"
+                aria-pressed={isOn}
                 onClick={() => toggleSeries(series.key)}
                 title={`Toggle ${series.label} (${series.description})`}
                 className={`inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1 text-[10px] font-semibold transition ${

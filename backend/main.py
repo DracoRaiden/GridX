@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -102,11 +103,39 @@ app = FastAPI(
     version="1.0.0",
 )
 
-raw_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000")
-allowed_origins = [origin.strip() for origin in raw_origins.split(",") if origin.strip()]
+DEFAULT_CORS_ORIGINS = (
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "https://echo-grid-the-airbnb-of-electricity.vercel.app",
+)
+DEFAULT_CORS_ORIGIN_REGEX = r"^https://[a-z0-9-]+\.vercel\.app$"
+
+
+def _normalize_cors_origin(raw: str) -> str:
+    cleaned = raw.strip().strip("\"'")
+    md_match = re.match(r"^\[(https?://[^\]\s]+)\]\((https?://[^)\s]+)\)$", cleaned, re.IGNORECASE)
+    if md_match:
+        cleaned = md_match.group(1)
+    return cleaned.rstrip("/")
+
+
+raw_origins = os.getenv("ALLOWED_ORIGINS", "")
+parsed_origins = [
+    normalized
+    for normalized in (_normalize_cors_origin(origin) for origin in raw_origins.split(","))
+    if normalized
+]
+has_wildcard_origin = "*" in parsed_origins
+if has_wildcard_origin:
+    allowed_origins = ["*"]
+else:
+    allowed_origins = list(dict.fromkeys([*DEFAULT_CORS_ORIGINS, *parsed_origins]))
+
 raw_origin_regex = os.getenv("ALLOWED_ORIGIN_REGEX", "").strip()
-allowed_origin_regex: Optional[str] = raw_origin_regex or None
-has_wildcard_origin = "*" in allowed_origins
+if raw_origin_regex.lower() in {"none", "off", "false"}:
+    allowed_origin_regex: Optional[str] = None
+else:
+    allowed_origin_regex = raw_origin_regex or DEFAULT_CORS_ORIGIN_REGEX
 
 app.add_middleware(
     CORSMiddleware,
@@ -284,11 +313,12 @@ def sim_reset(payload: SimResetRequest = Body(default_factory=SimResetRequest)) 
             old_houses = current_state.get("houses", {})
             for house_key, keys in {
                 "house_a": (
+                    "name",
                     "min_battery_guardrail",
                     "masjid_donation_kwh",
                     "digital_twin_profile",
                 ),
-                "house_b": ("max_buy_price_pkr", "digital_twin_profile"),
+                "house_b": ("name", "max_buy_price_pkr", "digital_twin_profile"),
             }.items():
                 old_house = old_houses.get(house_key, {}) if isinstance(old_houses, dict) else {}
                 for key in keys:
@@ -310,7 +340,7 @@ def sim_reset(payload: SimResetRequest = Body(default_factory=SimResetRequest)) 
         )
 
 
-@app.get("/api/sim/snapshot", response_model=SimSnapshotResponse)
+@app.get("/api/sim/snapshot", response_model=SimSnapshotResponse, response_model_by_alias=True)
 def sim_snapshot() -> SimSnapshotResponse:
     with state_lock:
         return SimSnapshotResponse(
@@ -318,7 +348,7 @@ def sim_snapshot() -> SimSnapshotResponse:
         )
 
 
-@app.post("/api/sim/restore", response_model=SimRestoreResponse)
+@app.post("/api/sim/restore", response_model=SimRestoreResponse, response_model_by_alias=True)
 def sim_restore(payload: SimRestoreRequest) -> SimRestoreResponse:
     with state_lock:
         restored = firebase_manager.restore_state(payload.state.model_dump(by_alias=True))
