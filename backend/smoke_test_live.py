@@ -3,7 +3,7 @@
 Usage:
     python backend/smoke_test_live.py https://your-service.onrender.com [https://your-frontend.vercel.app]
 
-Runs 7 live end-to-end assertions (with Render cold-start wake retries) and finishes
+Runs 8 live end-to-end assertions (with Render cold-start wake retries) and finishes
 with a clean POST /api/sim/reset so Firebase RTDB is left at 06:00 for judges.
 """
 
@@ -275,6 +275,39 @@ def main(argv: List[str]) -> int:
             f"voice={voice_json.get('action_taken')}"
         )
 
+    # 8. Live Open-Meteo Weather & City Switch (GET /api/weather + POST /api/sim/location)
+    def check_8_weather_and_location() -> str:
+        code_w, _, body_w = _http_request("GET", f"{base_url}/api/weather?city=swabi")
+        assert code_w == 200, f"GET /api/weather?city=swabi returned HTTP {code_w}"
+        w_json = _parse_json(body_w, "GET /api/weather?city=swabi")
+        assert w_json.get("city") == "swabi", f"Expected city='swabi', got {w_json.get('city')}"
+        assert w_json.get("source") in {"open-meteo-live", "synthetic-fallback"}, (
+            f"Unexpected weather source: {w_json.get('source')}"
+        )
+
+        code_lhr, _, body_lhr = _http_request(
+            "POST",
+            f"{base_url}/api/sim/location",
+            json_body={"city": "lahore", "use_live_weather": True},
+        )
+        assert code_lhr == 200, f"POST /api/sim/location (lahore) returned HTTP {code_lhr}"
+        lhr_json = _parse_json(body_lhr, "POST /api/sim/location (lahore)")
+        assert lhr_json.get("city") == "lahore", f"Expected city='lahore', got {lhr_json.get('city')}"
+
+        code_swb, _, body_swb = _http_request(
+            "POST",
+            f"{base_url}/api/sim/location",
+            json_body={"city": "swabi", "use_live_weather": True},
+        )
+        assert code_swb == 200, f"POST /api/sim/location (swabi) returned HTTP {code_swb}"
+        swb_json = _parse_json(body_swb, "POST /api/sim/location (swabi)")
+        assert swb_json.get("city") == "swabi", f"Expected city='swabi', got {swb_json.get('city')}"
+
+        return (
+            f"swabi peak={w_json.get('peak_irradiance_wm2')} W/m² "
+            f"({w_json.get('source')}), lahore -> swabi switch OK"
+        )
+
     run_check("1. Root & HEAD /health", check_1_root_and_head)
     run_check("2. Live /health telemetry", check_2_health_live)
     run_check("3. CORS preflight", check_3_cors_preflight)
@@ -282,6 +315,7 @@ def main(argv: List[str]) -> int:
     run_check("5. Daytime P2P tick (13:00)", check_5_sim_tick)
     run_check("6. KUNDA_THEFT -> CLEAR", check_6_kunda_scenario)
     run_check("7. Bill-scan & voice-command", check_7_multimodal_agents)
+    run_check("8. Live weather & city switch", check_8_weather_and_location)
 
     # Final cleanup reset so Firebase RTDB is left clean at 06:00 for judges
     def check_cleanup_reset() -> str:

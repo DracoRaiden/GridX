@@ -34,6 +34,28 @@ export type WeatherLocation = (typeof WEATHER_LOCATIONS)[number];
 
 export type HouseRole = "PROSUMER" | "CONSUMER";
 
+export type CityId = "swabi" | "peshawar" | "islamabad" | "lahore";
+
+export type WeatherTrend = "RISING" | "DROPPING" | "STABLE";
+
+export type WeatherSource =
+  | "open-meteo-live"
+  | "clear-sky-demo"
+  | "synthetic-fallback";
+
+export interface WeatherSnapshot {
+  city: CityId | string;
+  city_label: string;
+  irradiance_wm2: number;
+  cloud_cover_pct: number;
+  temperature_c: number;
+  next_hour_irradiance_wm2: number;
+  next_hour_cloud_cover_pct: number;
+  trend: WeatherTrend;
+  source: WeatherSource;
+  fetched_at: string;
+}
+
 export interface KundaAlert {
   detected: boolean;
   leak_kw: number;
@@ -52,6 +74,7 @@ export interface GridState {
   status: GridStatus;
   active_scenario: ActiveScenario;
   kunda_alert: KundaAlert;
+  weather?: WeatherSnapshot | null;
 }
 
 export interface ProsumerHouseState {
@@ -110,6 +133,7 @@ export interface ActiveTrade {
 }
 
 export interface AgentLog {
+  id?: string;
   time: string;
   agent: string;
   action: string;
@@ -129,6 +153,41 @@ export interface FirebaseRootState {
 export interface HealthResponse {
   status: string;
   service: string;
+  weather_provider?: string;
+}
+
+export interface SupportedCityInfo {
+  city: CityId;
+  label: string;
+  lat: number;
+  lon: number;
+}
+
+export interface WeatherSummaryResponse {
+  city: CityId;
+  city_label: string;
+  lat: number;
+  lon: number;
+  tilt_deg: number;
+  azimuth_deg: number;
+  peak_irradiance_wm2: number;
+  peak_irradiance_time: string;
+  peak_solar_kw: number;
+  peak_solar_time: string;
+  avg_daytime_cloud_cover_pct: number;
+  avg_daytime_temperature_c: number;
+  midday_snapshot?: WeatherSnapshot & { sim_time?: string; solar_kw?: number };
+  source: WeatherSource;
+  fetched_at: string;
+  cache_ttl_seconds: number;
+  supported_cities: SupportedCityInfo[];
+}
+
+export interface LocationResponse {
+  status: string;
+  city: CityId;
+  weather: WeatherSnapshot;
+  house_a_solar_kw: number;
 }
 
 export interface SimResetResponse {

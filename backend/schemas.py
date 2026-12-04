@@ -17,7 +17,6 @@ TRANSFORMER_CAP_PCT: float = 80.0
 GridStatus = Literal["NORMAL", "WARNING", "CRITICAL", "THROTTLED", "ISOLATED"]
 ActiveScenario = Literal["NONE", "CLOUD_DROP", "PEAK_SPIKE", "KUNDA_THEFT", "MASJID_MODE"]
 ScenarioType = Literal["CLOUD_DROP", "PEAK_SPIKE", "KUNDA_THEFT", "MASJID_MODE", "CLEAR"]
-WeatherLocation = Literal["Swabi", "Peshawar", "Lahore", "Islamabad"]
 
 
 class KundaAlert(BaseModel):
@@ -25,6 +24,19 @@ class KundaAlert(BaseModel):
     leak_kw: float = 0.0
     isolated_node: Optional[str] = None
     explanation: str = ""
+
+
+class WeatherSnapshot(BaseModel):
+    city: str = "swabi"
+    city_label: str = "Swabi / Topi (KP)"
+    irradiance_wm2: float = 0.0
+    cloud_cover_pct: float = 0.0
+    temperature_c: float = 18.0
+    next_hour_irradiance_wm2: float = 0.0
+    next_hour_cloud_cover_pct: float = 0.0
+    trend: WeatherTrend = "STABLE"
+    source: WeatherSource = "synthetic-fallback"
+    fetched_at: str = ""
 
 
 class GridState(BaseModel):
@@ -38,6 +50,7 @@ class GridState(BaseModel):
     status: GridStatus = "NORMAL"
     active_scenario: ActiveScenario = "NONE"
     kunda_alert: KundaAlert = Field(default_factory=KundaAlert)
+    weather: Optional[WeatherSnapshot] = None
 
 
 class ProsumerHouseState(BaseModel):
@@ -112,10 +125,21 @@ class FirebaseRootState(BaseModel):
     logs: Dict[str, AgentLog] = Field(default_factory=dict)
 
 
-def build_initial_firebase_state() -> FirebaseRootState:
-    """Return the clean 06:00 baseline matching CONTRACT.md."""
+def build_initial_firebase_state(
+    city: Optional[str] = None,
+    use_live_weather: bool = True,
+) -> FirebaseRootState:
+    """Return the clean 06:00 baseline matching CONTRACT.md with step-0 weather populated."""
+    import weather_service
+
+    resolved_city = weather_service.normalize_city(city, strict=False)
+    step_weather = weather_service.get_step_weather(
+        resolved_city, 0, use_live_weather=use_live_weather
+    )
+    weather_snap = WeatherSnapshot.model_validate(weather_service.to_weather_snapshot(step_weather))
+
     return FirebaseRootState(
-        grid=GridState(),
+        grid=GridState(weather=weather_snap),
         houses=HousesState(),
         society_metrics=SocietyMetrics(),
         active_trade=ActiveTrade(),
@@ -139,7 +163,20 @@ class HealthResponse(BaseModel):
     firebase_connected: bool = False
     llm_provider: str = "groq"
     groq_configured: bool = False
+    weather_provider: str = "open-meteo"
     llm_metrics: Dict[str, Any] = Field(default_factory=dict)
+
+
+class LocationRequest(BaseModel):
+    city: CityKey
+    use_live_weather: Optional[bool] = None
+
+
+class LocationResponse(BaseModel):
+    status: str = "ok"
+    city: str
+    weather: WeatherSnapshot
+    house_a_solar_kw: float
 
 
 class SimResetRequest(BaseModel):

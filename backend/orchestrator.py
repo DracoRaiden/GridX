@@ -16,7 +16,6 @@ import json
 import logging
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from generate_data import get_step_profile
 from llm_client import GroqLLMClient, llm_client as default_llm_client
 import physics
 from solar_weather import get_current_weather, ground_solar_profile
@@ -30,6 +29,7 @@ from schemas import (
     SimTickResponse,
     build_initial_firebase_state,
 )
+import weather_service
 
 logger = logging.getLogger(__name__)
 
@@ -43,16 +43,16 @@ MAX_ASK_PKR: float = 48.0
 
 PROSUMER_SYSTEM_PROMPT: str = (
     "You are ProsumerAgent for House 14-A (Solar Villa) in a 2026 KP Pakistan private society microgrid. "
-    "You MUST call check_surplus_and_battery_guardrail, get_market_benchmarks, and "
-    "get_live_weather_grounding before deciding. "
-    "Use the forecast matching the simulated time to ground the solar reserve; never substitute current "
-    "nighttime zero irradiance for a simulated daytime forecast. "
+    "You MUST call check_surplus_and_battery_guardrail and get_market_benchmarks before deciding. "
     "Never offer more kWh than sellable_kwh and never violate min_battery_guardrail. "
-    "Use ask_price_pkr=40.0 (2026 P2P benchmark: 30.50 seller net + 8.00 society transit + 1.50 platform fee) "
-    "unless extreme conditions justify 35.0-48.0. If charity_active is true, prioritize Masjid donation and "
-    "set action='DONATE_MASJID' while offering any remaining sellable_kwh. "
+    "Factor in cloud_cover_pct and next-hour irradiance trend: if trend=='DROPPING' or cloud_cover_pct>=60, "
+    "keep a slightly safer battery buffer before offering surplus. "
+    "Cite the city and irradiance/cloud reading concisely in reasoning "
+    "(e.g. 'Open-Meteo Swabi: 642 W/m², 15% clouds (STABLE) -> offering 2.1 kWh @ Rs 40/kWh'). "
+    "Use ask_price_pkr=40.0 (30.50 seller net + 8.00 society + 1.50 platform) unless extreme conditions justify 35.0-48.0. "
+    "If charity_active is true, prioritize Masjid donation and set action='DONATE_MASJID' while offering remaining sellable_kwh. "
     "Return ONLY valid JSON: "
-    '{"action":"OFFER_P2P|DONATE_MASJID|HOLD_BATTERY|EXPORT_GRID","offer_kwh":0.0,"ask_price_pkr":40.0,"reasoning":"concise 1-sentence reason with exact numbers"}'
+    '{"action":"OFFER_P2P|DONATE_MASJID|HOLD_BATTERY|EXPORT_GRID","offer_kwh":0.0,"ask_price_pkr":40.0,"reasoning":"concise 1-sentence reason with city, irradiance/clouds, and exact numbers"}'
 )
 
 CONSUMER_SYSTEM_PROMPT: str = (
@@ -100,17 +100,6 @@ PROSUMER_TOOLS: List[Dict[str, Any]] = [
             "description": (
                 "Return 2026 net-billing solar export rate (11.0 PKR/kWh), current WAPDA tariff, "
                 "society transit fee (8.0), platform fee (1.5), and 40.0 PKR P2P clearing benchmark."
-            ),
-            "parameters": {"type": "object", "properties": {}, "required": []},
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "get_live_weather_grounding",
-            "description": (
-                "Return current Open-Meteo conditions plus the hourly cloud and shortwave forecast "
-                "matched to the simulated timestamp and already applied to the deterministic profile."
             ),
             "parameters": {"type": "object", "properties": {}, "required": []},
         },
@@ -259,6 +248,7 @@ class ProsumerAgent:
         state: Dict[str, Any],
         profile: Dict[str, Any],
         active_scenario: str,
+        weather_snapshot: Optional[Dict[str, Any]] = None,
     ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         telemetry = _compute_prosumer_telemetry(state, profile, active_scenario)
         wapda_tariff = float(profile["wapda_tariff_pkr"])
@@ -266,6 +256,30 @@ class ProsumerAgent:
             max(0.0, (float(profile["house_b_load_kw"]) - float(profile.get("house_b_solar_kw", 0.0))) * physics.STEP_HOURS),
             4,
         )
+
+        if weather_snapshot is None:
+            grid_weather = state.get("grid", {}).get("weather")
+            city = (
+                str(grid_weather.get("city"))
+                if isinstance(grid_weather, dict) and grid_weather.get("city")
+                else weather_service.get_default_city()
+            )
+            step_idx = int(profile.get("step_index", state.get("grid", {}).get("step_index", 0)))
+            weather_snapshot = weather_service.to_weather_snapshot(
+                weather_service.get_step_weather(city, step_idx)
+            )
+
+        weather_reading = {
+            "city": str(weather_snapshot.get("city", weather_service.get_default_city())),
+            "city_label": str(weather_snapshot.get("city_label", "Swabi / Topi (KP)")),
+            "irradiance_wm2": float(weather_snapshot.get("irradiance_wm2", 0.0)),
+            "cloud_cover_pct": float(weather_snapshot.get("cloud_cover_pct", 0.0)),
+            "temperature_c": float(weather_snapshot.get("temperature_c", 20.0)),
+            "next_hour_irradiance_wm2": float(weather_snapshot.get("next_hour_irradiance_wm2", 0.0)),
+            "next_hour_cloud_cover_pct": float(weather_snapshot.get("next_hour_cloud_cover_pct", 0.0)),
+            "trend": str(weather_snapshot.get("trend", "STABLE")),
+            "source": str(weather_snapshot.get("source", "synthetic-fallback")),
+        }
 
         benchmarks = {
             "solar_export_pkr": physics.SOLAR_EXPORT_PKR,
@@ -283,39 +297,19 @@ class ProsumerAgent:
         def get_market_benchmarks() -> Dict[str, Any]:
             return benchmarks
 
-        def get_live_weather_grounding() -> Dict[str, Any]:
-            weather = profile.get("weather", {})
-            return {
-                key: weather.get(key)
-                for key in (
-                    "status",
-                    "location",
-                    "cloud_cover_pct",
-                    "shortwave_radiation_w_m2",
-                    "observed_at",
-                    "solar_forecast_status",
-                    "solar_forecast_message",
-                    "solar_forecast_time",
-                    "solar_forecast_cloud_cover_pct",
-                    "solar_forecast_shortwave_radiation_w_m2",
-                    "solar_adjustment_factor",
-                    "baseline_solar_kw",
-                    "adjusted_solar_kw",
-                    "source",
-                    "message",
-                )
-            }
-
         tool_registry: Dict[str, Callable[..., Any]] = {
             "check_surplus_and_battery_guardrail": check_surplus_and_battery_guardrail,
             "get_market_benchmarks": get_market_benchmarks,
-            "get_live_weather_grounding": get_live_weather_grounding,
         }
 
         compact_snapshot = json.dumps(
             {
                 "sim_time": telemetry["sim_time"],
                 "scenario": active_scenario,
+                "city": weather_reading["city"],
+                "irradiance_wm2": weather_reading["irradiance_wm2"],
+                "cloud_cover_pct": weather_reading["cloud_cover_pct"],
+                "trend": weather_reading["trend"],
                 "solar_kw": telemetry["solar_kw"],
                 "load_kw": telemetry["load_kw"],
                 "battery_pct": telemetry["battery_pct"],
@@ -342,39 +336,67 @@ class ProsumerAgent:
         charity_active = bool(telemetry["charity_active"])
         masjid_kwh = float(telemetry["masjid_donation_kwh"])
 
+        source_tag = (
+            "Open-Meteo"
+            if weather_reading["source"] == "open-meteo-live"
+            else "Clear-Sky Demo"
+            if weather_reading["source"] == "clear-sky-demo"
+            else "Weather"
+        )
+        city_short = weather_reading["city_label"].split("/")[0].split("(")[0].strip()
+        weather_cite = (
+            f"{source_tag} {city_short}: {weather_reading['irradiance_wm2']:.0f} W/m², "
+            f"{weather_reading['cloud_cover_pct']:.0f}% clouds ({weather_reading['trend']})"
+        )
+
         if raw_decision is None:
-            # Deterministic fallback preserving all economic and battery guardrails
-            if sellable_kwh > 0.0 and house_b_demand_kwh > 0.0:
-                offer_kwh = round(min(sellable_kwh, house_b_demand_kwh), 4)
+            # Deterministic fallback preserving weather buffer, economic & battery guardrails
+            cautious_weather = (
+                weather_reading["trend"] == "DROPPING"
+                or weather_reading["cloud_cover_pct"] >= 60.0
+            )
+            if cautious_weather:
+                extra_buffer_kwh = 0.05 * physics.HOUSE_A_BATTERY_KWH
+                buffered_batt_kwh = max(
+                    0.0, float(telemetry["battery_above_guardrail_kwh"]) - extra_buffer_kwh
+                )
+                effective_sellable_kwh = round(
+                    max(0.0, float(telemetry["live_surplus_kwh"]) + buffered_batt_kwh), 4
+                )
+            else:
+                effective_sellable_kwh = sellable_kwh
+
+            if effective_sellable_kwh > 0.0 and house_b_demand_kwh > 0.0:
+                offer_kwh = round(min(effective_sellable_kwh, house_b_demand_kwh), 4)
                 action = "DONATE_MASJID" if (charity_active and masjid_kwh > 0.0) else "OFFER_P2P"
                 ask_price = physics.P2P_CLEARING_PKR
                 if action == "DONATE_MASJID":
                     reasoning = (
-                        f"Masjid charity active: pledging {masjid_kwh:.2f} kWh and offering "
-                        f"{offer_kwh:.2f} kWh surplus @ Rs {ask_price:.1f}/kWh "
+                        f"{weather_cite} | Masjid charity active: pledging {masjid_kwh:.2f} kWh and "
+                        f"offering {offer_kwh:.2f} kWh @ Rs {ask_price:.1f}/kWh "
                         f"(battery {telemetry['battery_pct']:.1f}% > {telemetry['min_battery_guardrail_pct']:.0f}% guardrail)."
                     )
                 else:
+                    buffer_note = " with +5% cloud/drop buffer" if cautious_weather else ""
                     reasoning = (
-                        f"Solar {telemetry['solar_kw']:.2f} kW yields {sellable_kwh:.2f} kWh sellable above "
-                        f"{telemetry['min_battery_guardrail_pct']:.0f}% guardrail; offering {offer_kwh:.2f} kWh "
-                        f"@ Rs {ask_price:.1f}/kWh (net Rs {physics.SELLER_NET_PKR:.2f} vs Rs {physics.SOLAR_EXPORT_PKR:.1f} export)."
+                        f"{weather_cite} -> offering {offer_kwh:.2f} kWh @ Rs {ask_price:.1f}/kWh"
+                        f"{buffer_note} (net Rs {physics.SELLER_NET_PKR:.2f} vs Rs {physics.SOLAR_EXPORT_PKR:.1f} export)."
                     )
             elif charity_active and masjid_kwh > 0.0:
                 action = "DONATE_MASJID"
                 offer_kwh = 0.0
                 ask_price = physics.P2P_CLEARING_PKR
                 reasoning = (
-                    f"Masjid mode active: donating {masjid_kwh:.2f} kWh to Sector C Jamia Masjid "
-                    f"(remaining sellable {sellable_kwh:.2f} kWh)."
+                    f"{weather_cite} | Masjid mode active: donating {masjid_kwh:.2f} kWh to Sector C Jamia Masjid "
+                    f"(remaining sellable {effective_sellable_kwh:.2f} kWh)."
                 )
             else:
                 action = "HOLD_BATTERY"
                 offer_kwh = 0.0
                 ask_price = physics.P2P_CLEARING_PKR
                 reasoning = (
-                    f"Holding battery at {telemetry['battery_pct']:.1f}% "
-                    f"(guardrail {telemetry['min_battery_guardrail_pct']:.0f}%, sellable {sellable_kwh:.2f} kWh)."
+                    f"{weather_cite} -> holding battery at {telemetry['battery_pct']:.1f}% "
+                    f"(guardrail {telemetry['min_battery_guardrail_pct']:.0f}%, sellable {effective_sellable_kwh:.2f} kWh)."
                 )
 
             decision = {
@@ -384,7 +406,11 @@ class ProsumerAgent:
                 "reasoning": reasoning,
                 "source": "deterministic",
             }
-            return decision, {"telemetry": telemetry, "benchmarks": benchmarks}
+            return decision, {
+                "telemetry": telemetry,
+                "benchmarks": benchmarks,
+                "weather": weather_reading,
+            }
 
         # Validate and clamp LLM decision strictly
         valid_actions = {"OFFER_P2P", "DONATE_MASJID", "HOLD_BATTERY", "EXPORT_GRID"}
@@ -409,8 +435,8 @@ class ProsumerAgent:
             action = "DONATE_MASJID"
 
         reasoning = str(raw_decision.get("reasoning", "")).strip() or (
-            f"Solar {telemetry['solar_kw']:.2f} kW, sellable {sellable_kwh:.2f} kWh above "
-            f"{telemetry['min_battery_guardrail_pct']:.0f}% guardrail -> {action} ({offer_kwh:.2f} kWh @ Rs {ask_price:.1f}/kWh)."
+            f"{weather_cite} -> {action} ({offer_kwh:.2f} kWh @ Rs {ask_price:.1f}/kWh; "
+            f"sellable {sellable_kwh:.2f} kWh above {telemetry['min_battery_guardrail_pct']:.0f}% guardrail)."
         )
 
         decision = {
@@ -420,7 +446,11 @@ class ProsumerAgent:
             "reasoning": reasoning,
             "source": "groq",
         }
-        return decision, {"telemetry": telemetry, "benchmarks": benchmarks}
+        return decision, {
+            "telemetry": telemetry,
+            "benchmarks": benchmarks,
+            "weather": weather_reading,
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -753,10 +783,7 @@ class MicrogridOrchestrator:
         new_step_index = (int(grid.get("step_index", 0)) + int(step_delta)) % 48
         active_scenario = str(grid.get("active_scenario", "NONE") or "NONE").strip().upper()
 
-        base_profile = self.prosumer.ground_profile(
-            get_step_profile(new_step_index),
-            weather_location,
-        )
+        base_profile = get_step_profile(new_step_index)
         profile, injected_leak_kw = physics.apply_scenario_modifiers(base_profile, active_scenario)
 
         sim_time = str(profile["sim_time"])
@@ -802,7 +829,9 @@ class MicrogridOrchestrator:
         log_events: List[Dict[str, str]] = []
 
         # --- 1. ProsumerAgent ---
-        prosumer_dec, prosumer_meta = self.prosumer.decide(state, profile, active_scenario)
+        prosumer_dec, prosumer_meta = self.prosumer.decide(
+            state, profile, active_scenario, weather_snapshot=weather_snapshot
+        )
         p_tel = prosumer_meta["telemetry"]
         weather = profile["weather"]
         if weather["status"] == "live" and weather.get("solar_adjustment_factor") is not None:
@@ -949,7 +978,21 @@ class MicrogridOrchestrator:
     def reset(self) -> SimResetResponse:
         if self.fb is None:
             raise RuntimeError("FirebaseManager not bound to orchestrator.")
-        initial_dict = build_initial_firebase_state().model_dump(by_alias=True)
+        current_state = self.fb.get_state()
+        current_weather = (current_state.get("grid") or {}).get("weather")
+        selected_city = (
+            str(current_weather.get("city"))
+            if isinstance(current_weather, dict) and current_weather.get("city")
+            else weather_service.get_default_city()
+        )
+        selected_live = (
+            str(current_weather.get("source")) != "clear-sky-demo"
+            if isinstance(current_weather, dict)
+            else True
+        )
+        initial_dict = build_initial_firebase_state(
+            city=selected_city, use_live_weather=selected_live
+        ).model_dump(by_alias=True)
         initial_dict["grid"]["active_scenario"] = "NONE"
         initial_dict["grid"]["kunda_alert"] = {
             "detected": False,

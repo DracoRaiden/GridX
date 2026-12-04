@@ -739,6 +739,7 @@ def process_voice_command(
     filename: Optional[str],
     text: Optional[str],
     orchestrator: Optional[Any] = None,
+    content_type: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Process an Urdu/Roman Urdu/English audio or text command via Groq Whisper + Tool Calling."""
     transcript: Optional[str] = None
@@ -749,6 +750,7 @@ def process_voice_command(
         transcribed = llm_client.transcribe_audio(
             audio_bytes=audio_bytes,
             filename=filename or "command.webm",
+            content_type=content_type,
         )
         if transcribed and transcribed.strip():
             candidate = transcribed.strip()

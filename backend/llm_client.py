@@ -43,6 +43,40 @@ WHISPER_DOMAIN_PROMPT: str = (
     "bijli, battery, percent, unit, kWh, masjid, donate, WAPDA, PESCO, LESCO, "
     "solar, Echo-Grid, rupees, mehngi, sasti, bech do, khareed lo."
 )
+ALLOWED_WHISPER_AUDIO_EXTENSIONS = frozenset(
+    {".flac", ".mp3", ".mp4", ".mpeg", ".mpga", ".m4a", ".ogg", ".wav", ".webm"}
+)
+_AUDIO_MIME_TO_EXT: Dict[str, str] = {
+    "audio/webm": ".webm",
+    "audio/mp4": ".mp4",
+    "audio/x-m4a": ".mp4",
+    "audio/m4a": ".m4a",
+    "audio/ogg": ".ogg",
+    "audio/wav": ".wav",
+    "audio/wave": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/mpeg": ".mp3",
+    "audio/mp3": ".mp3",
+    "audio/mpga": ".mpga",
+    "audio/flac": ".flac",
+    "audio/x-flac": ".flac",
+}
+
+
+def normalize_audio_filename(
+    filename: Optional[str],
+    content_type: Optional[str] = None,
+) -> str:
+    """Return a Groq Whisper-compatible audio filename with a valid extension."""
+    clean_name = os.path.basename((filename or "").strip())
+    if clean_name and clean_name.lower() != "blob":
+        _, ext = os.path.splitext(clean_name.lower())
+        if ext in ALLOWED_WHISPER_AUDIO_EXTENSIONS:
+            return clean_name
+
+    base_mime = (content_type or "").split(";")[0].strip().lower()
+    derived_ext = _AUDIO_MIME_TO_EXT.get(base_mime, ".webm")
+    return f"command{derived_ext}"
 
 DEFAULT_MAX_RPM: int = 24
 DEFAULT_MAX_TPM: int = 7000
@@ -972,6 +1006,7 @@ class GroqLLMClient:
         self,
         audio_bytes: bytes,
         filename: str = "command.webm",
+        content_type: Optional[str] = None,
     ) -> Optional[str]:
         """Transcribe Urdu/Roman Urdu/English audio via Groq Whisper with failover.
 
@@ -986,7 +1021,7 @@ class GroqLLMClient:
         if sdk_client is None:
             return None
 
-        safe_filename = (filename or "command.webm").strip() or "command.webm"
+        safe_filename = normalize_audio_filename(filename, content_type)
         primary_whisper = (os.getenv("GROQ_WHISPER_MODEL") or self.whisper_model).strip()
         fallback_whisper = (
             os.getenv("GROQ_WHISPER_FALLBACK_MODEL") or self.whisper_fallback_model
