@@ -151,6 +151,7 @@ export interface HealthResponse {
   status: string;
   service: string;
   weather_provider?: string;
+  tts_enabled?: boolean;
 }
 
 export interface SupportedCityInfo {
@@ -231,4 +232,9 @@ export interface VoiceCommandResponse {
   action_taken: string;
   reply: string;
   updated_guardrails: Record<string, number | string | boolean>;
+  reply_language?: "ur" | "en";
+  speech_text?: string | null;
+  audio_base64?: string | null;
+  audio_mime_type?: string | null;
+  tts_provider?: string | null;
 }

@@ -167,6 +167,7 @@ class HealthResponse(BaseModel):
     llm_provider: str = "groq"
     groq_configured: bool = False
     weather_provider: str = "open-meteo"
+    tts_enabled: bool = True
     llm_metrics: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -255,3 +256,8 @@ class VoiceCommandResponse(BaseModel):
     action_taken: str
     reply: str
     updated_guardrails: Dict[str, Union[float, int, str, bool]] = Field(default_factory=dict)
+    reply_language: Literal["ur", "en"] = "en"
+    speech_text: Optional[str] = None
+    audio_base64: Optional[str] = None
+    audio_mime_type: Optional[str] = None
+    tts_provider: Optional[str] = None

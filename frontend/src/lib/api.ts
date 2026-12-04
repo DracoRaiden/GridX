@@ -135,10 +135,14 @@ export function getAudioFilename(blob: Blob): string {
   }
 }
 
-export function sendVoiceCommand(params: {
-  audio?: Blob | File;
-  text?: string;
-}): Promise<VoiceCommandResponse> {
+export function sendVoiceCommand(
+  params: {
+    audio?: Blob | File;
+    text?: string;
+    ttsEnabled?: boolean;
+  },
+  ttsEnabled = true
+): Promise<VoiceCommandResponse> {
   const formData = new FormData();
   if (params.audio) {
     formData.append("audio", params.audio, getAudioFilename(params.audio));
@@ -146,6 +150,8 @@ export function sendVoiceCommand(params: {
   if (params.text) {
     formData.append("text", params.text);
   }
+  const resolvedTtsEnabled = params.ttsEnabled ?? ttsEnabled;
+  formData.append("tts_enabled", String(resolvedTtsEnabled));
   return requestJson<VoiceCommandResponse>("/api/agent/voice-command", {
     method: "POST",
     body: formData,
