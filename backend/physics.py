@@ -7,6 +7,8 @@ All power measurements are strictly in kW and energy quantities in kWh
 from __future__ import annotations
 
 import copy
+import math
+from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple
 
 from generate_data import get_step_profile
@@ -26,6 +28,11 @@ SOCIETY_FEE_PKR: float = 8.0
 PLATFORM_FEE_PKR: float = 1.5
 SOLAR_EXPORT_PKR: float = 11.0
 KUNDA_THRESHOLD_KW: float = 0.5
+DIESEL_BACKUP_PKR: float = 95.0
+PEAK_START: str = "18:00"
+PEAK_END: str = "22:00"
+LOAD_SHEDDING_START: str = "19:00"
+LOAD_SHEDDING_END: str = "21:00"
 
 assert round(SELLER_NET_PKR + SOCIETY_FEE_PKR + PLATFORM_FEE_PKR, 2) == P2P_CLEARING_PKR
 
@@ -63,6 +70,146 @@ def apply_scenario_modifiers(profile: Dict[str, Any], active_scenario: str) -> T
         injected_leak_kw = 0.0
 
     return modified, injected_leak_kw
+
+
+@lru_cache(maxsize=1)
+def _baseline_daily_energy() -> Tuple[float, float, float]:
+    profiles = [get_step_profile(step) for step in range(48)]
+    return (
+        sum(float(profile["house_a_load_kw"]) for profile in profiles) * STEP_HOURS,
+        sum(float(profile["house_a_solar_kw"]) for profile in profiles) * STEP_HOURS,
+        sum(float(profile["house_b_load_kw"]) for profile in profiles) * STEP_HOURS,
+    )
+
+
+def apply_digital_twin_profile(
+    state: Dict[str, Any],
+    profile: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Scale the deterministic day shape to the bill-derived household energy profile."""
+    personalized = copy.deepcopy(profile)
+    houses = state.get("houses", {})
+    baseline_a_load, baseline_a_solar, baseline_b_load = _baseline_daily_energy()
+
+    profile_configs = (
+        ("house_a", "house_a_load_kw", baseline_a_load),
+        ("house_a", "house_a_solar_kw", baseline_a_solar),
+        ("house_b", "house_b_load_kw", baseline_b_load),
+    )
+    for house_key, profile_key, baseline_kwh in profile_configs:
+        house = houses.get(house_key, {}) if isinstance(houses, dict) else {}
+        digital_twin = house.get("digital_twin_profile") if isinstance(house, dict) else None
+        if not isinstance(digital_twin, dict):
+            continue
+
+        energy_key = (
+            "daily_production_kwh"
+            if profile_key == "house_a_solar_kw"
+            else "daily_consumption_kwh"
+        )
+        target_kwh = digital_twin.get(energy_key)
+        if (
+            isinstance(target_kwh, bool)
+            or not isinstance(target_kwh, (int, float))
+            or not math.isfinite(float(target_kwh))
+            or float(target_kwh) < 0.0
+            or baseline_kwh <= 0.0
+        ):
+            continue
+        personalized[profile_key] = round(
+            float(personalized[profile_key]) * float(target_kwh) / baseline_kwh,
+            3,
+        )
+
+    return personalized
+
+
+def is_load_shedding_window(sim_time: str) -> bool:
+    return LOAD_SHEDDING_START <= sim_time < LOAD_SHEDDING_END
+
+
+def is_peak_arbitrage_window(sim_time: str) -> bool:
+    return PEAK_START <= sim_time < PEAK_END
+
+
+def plan_evening_peak_arbitrage(
+    state: Dict[str, Any],
+    current_profile: Dict[str, Any],
+    active_scenario: str = "NONE",
+) -> Dict[str, Any]:
+    """Forecast the next 18:00-22:00 window and reserve battery for peak and outage loads."""
+    current_time = str(current_profile.get("sim_time", "06:00"))
+    houses = state.get("houses", {})
+    house_a = houses.get("house_a", {}) if isinstance(houses, dict) else {}
+    configured_guardrail = float(house_a.get("min_battery_guardrail", 30.0))
+    guardrail_kwh = HOUSE_A_BATTERY_KWH * max(0.0, min(100.0, configured_guardrail)) / 100.0
+    configured_donation = max(1.0, float(house_a.get("masjid_donation_kwh") or 0.0))
+
+    running_deficit_kwh = 0.0
+    peak_reserve_kwh = 0.0
+    peak_demand_kwh = 0.0
+    outage_demand_kwh = 0.0
+    avoided_cost_pkr = 0.0
+    current_step = int(current_profile.get("step_index", state.get("grid", {}).get("step_index", 0)))
+    forecast_started = False
+
+    if current_time < PEAK_END:
+        for offset in range(1, 49):
+            step_index = (current_step + offset) % 48
+            forecast = apply_digital_twin_profile(state, get_step_profile(step_index))
+            forecast, _ = apply_scenario_modifiers(forecast, active_scenario)
+            forecast_time = str(forecast["sim_time"])
+            if forecast_time < current_time:
+                break
+            if not forecast_started and PEAK_START <= forecast_time < PEAK_END:
+                forecast_started = True
+            if forecast_started:
+                if forecast_time >= PEAK_END:
+                    break
+                net_kwh = (
+                    float(forecast["house_a_load_kw"])
+                    - float(forecast["house_a_solar_kw"])
+                ) * STEP_HOURS
+                if net_kwh >= 0.0:
+                    running_deficit_kwh += net_kwh
+                    rate = DIESEL_BACKUP_PKR if is_load_shedding_window(forecast_time) else 65.0
+                    avoided_cost_pkr += net_kwh * rate
+                    peak_demand_kwh += net_kwh
+                    if is_load_shedding_window(forecast_time):
+                        outage_demand_kwh += net_kwh
+                else:
+                    running_deficit_kwh = max(0.0, running_deficit_kwh + net_kwh)
+                peak_reserve_kwh = max(peak_reserve_kwh, running_deficit_kwh)
+
+    donation_ahead_kwh = configured_donation if current_time <= "15:00" else 0.0
+    if not forecast_started:
+        donation_ahead_kwh = 0.0
+    target_reserve_kwh = min(
+        HOUSE_A_BATTERY_KWH,
+        guardrail_kwh + peak_reserve_kwh + donation_ahead_kwh,
+    )
+    current_battery_kwh = (
+        max(0.0, min(100.0, float(house_a.get("battery_pct", 50.0))))
+        / 100.0
+        * HOUSE_A_BATTERY_KWH
+    )
+
+    return {
+        "active": forecast_started,
+        "peak_window": f"{PEAK_START}-{PEAK_END}",
+        "load_shedding_window": f"{LOAD_SHEDDING_START}-{LOAD_SHEDDING_END}",
+        "forecast_peak_demand_kwh": round(peak_demand_kwh, 3),
+        "forecast_load_shedding_kwh": round(outage_demand_kwh, 3),
+        "required_peak_reserve_kwh": round(peak_reserve_kwh, 3),
+        "planned_masjid_kwh": round(donation_ahead_kwh, 3),
+        "base_guardrail_kwh": round(guardrail_kwh, 3),
+        "target_battery_kwh": round(target_reserve_kwh, 3),
+        "reserve_gap_kwh": round(max(0.0, target_reserve_kwh - current_battery_kwh), 3),
+        "estimated_avoided_cost_pkr": round(avoided_cost_pkr, 2),
+        "estimated_seller_net_if_sold_now_pkr": round(
+            peak_reserve_kwh * SELLER_NET_PKR, 2
+        ),
+    }
 
 
 def build_step_profile_with_weather(
@@ -181,6 +328,7 @@ def step_microgrid_deterministic(
     guardian_approved: bool = True,
     profile_override: Optional[Dict[str, Any]] = None,
     injected_leak_kw: Optional[float] = None,
+    battery_reserve_kwh: Optional[float] = None,
 ) -> Tuple[Dict[str, Any], List[Dict[str, str]]]:
     """Advance microgrid by step_delta (30-min steps) with exact zero-leak physics & accounting."""
     next_state = copy.deepcopy(state)
@@ -194,8 +342,14 @@ def step_microgrid_deterministic(
     new_step_index = (int(grid.get("step_index", 0)) + int(step_delta)) % 48
     active_scenario = str(grid.get("active_scenario", "NONE") or "NONE")
 
-    base_profile = get_step_profile(new_step_index)
-    profile, injected_leak_kw = apply_scenario_modifiers(base_profile, active_scenario)
+    if profile_override is None:
+        base_profile = apply_digital_twin_profile(state, get_step_profile(new_step_index))
+        profile, scenario_leak_kw = apply_scenario_modifiers(base_profile, active_scenario)
+    else:
+        profile = copy.deepcopy(profile_override)
+        _, scenario_leak_kw = apply_scenario_modifiers(profile, active_scenario)
+    if injected_leak_kw is None:
+        injected_leak_kw = scenario_leak_kw
 
     sim_time = str(profile["sim_time"])
     wapda_tariff = float(profile["wapda_tariff_pkr"])
@@ -214,6 +368,15 @@ def step_microgrid_deterministic(
     min_guardrail_pct = max(0.0, min(100.0, float(house_a.get("min_battery_guardrail", 30.0))))
     batt_a_kwh = (batt_a_pct / 100.0) * HOUSE_A_BATTERY_KWH
     min_guardrail_kwh = (min_guardrail_pct / 100.0) * HOUSE_A_BATTERY_KWH
+    strategic_reserve_kwh = max(
+        min_guardrail_kwh,
+        min(
+            HOUSE_A_BATTERY_KWH,
+            float(battery_reserve_kwh)
+            if battery_reserve_kwh is not None
+            else min_guardrail_kwh,
+        ),
+    )
 
     wallet_a = max(0.0, float(house_a.get("wallet_pkr", 1000.0)))
     baseline_a = max(0.0, float(house_a.get("wapda_baseline_pkr", 1000.0)))
@@ -231,12 +394,13 @@ def step_microgrid_deterministic(
             surplus_kwh -= top_up
     else:
         deficit_a_kwh = -net_a_kwh
-        avail_batt = max(0.0, batt_a_kwh - min_guardrail_kwh)
+        avail_batt = max(0.0, batt_a_kwh - strategic_reserve_kwh)
         used_batt = min(avail_batt, deficit_a_kwh)
         batt_a_kwh -= used_batt
         grid_import_a_kwh = deficit_a_kwh - used_batt
         if grid_import_a_kwh > 0.0:
-            import_cost_a = round(grid_import_a_kwh * wapda_tariff, 2)
+            import_rate = DIESEL_BACKUP_PKR if is_load_shedding_window(sim_time) else wapda_tariff
+            import_cost_a = round(grid_import_a_kwh * import_rate, 2)
             wallet_a = round(max(0.0, wallet_a - import_cost_a), 2)
             baseline_a = round(max(0.0, baseline_a - import_cost_a), 2)
 
@@ -265,7 +429,10 @@ def step_microgrid_deterministic(
 
     traded_kwh = 0.0
     if guardian_approved and eff_price <= max_buy_price and house_b_demand_kwh > 0.0:
-        available_supply_kwh = surplus_kwh + max(0.0, batt_a_kwh - min_guardrail_kwh)
+        available_supply_kwh = max(
+            0.0,
+            surplus_kwh + batt_a_kwh - strategic_reserve_kwh,
+        )
         max_affordable_kwh = (wallet_b / eff_price) if eff_price > 0.0 else 0.0
         max_tradeable_kwh = min(available_supply_kwh, house_b_demand_kwh, max_affordable_kwh)
 
@@ -292,7 +459,10 @@ def step_microgrid_deterministic(
             baseline_a = round(baseline_a + round(traded_kwh * solar_export_rate, 2), 2)
             wallet_b = round(max(0.0, wallet_b - buyer_cost_pkr), 2)
 
-            buyer_savings_pkr = round(max(0.0, wapda_tariff - eff_price) * traded_kwh, 2)
+            buyer_backup_rate = (
+                DIESEL_BACKUP_PKR if is_load_shedding_window(sim_time) else wapda_tariff
+            )
+            buyer_savings_pkr = round(max(0.0, buyer_backup_rate - eff_price) * traded_kwh, 2)
             house_b["saved_vs_grid_pkr"] = round(
                 float(house_b.get("saved_vs_grid_pkr", 0.0)) + buyer_savings_pkr, 2
             )
@@ -325,7 +495,8 @@ def step_microgrid_deterministic(
     # --- Remaining House B Deficit -> Grid Buy at wapda_tariff ---
     remaining_b_kwh = max(0.0, house_b_demand_kwh - traded_kwh)
     if remaining_b_kwh > 0.0:
-        grid_cost_b = round(remaining_b_kwh * wapda_tariff, 2)
+        grid_rate_b = DIESEL_BACKUP_PKR if is_load_shedding_window(sim_time) else wapda_tariff
+        grid_cost_b = round(remaining_b_kwh * grid_rate_b, 2)
         wallet_b = round(max(0.0, wallet_b - grid_cost_b), 2)
 
     # --- Finalize House State (single clamped battery update) ---
@@ -366,7 +537,7 @@ def step_microgrid_deterministic(
     grid["transformer_load_pct"] = t_load_pct
     grid["transformer_cap_pct"] = TRANSFORMER_CAP_PCT
     grid["status"] = grid_status
-    grid["weather"] = weather_snapshot
+    grid["weather"] = profile.get("weather_snapshot", grid.get("weather"))
     grid["kunda_alert"] = {
         "detected": bool(kirchhoff["detected"]),
         "leak_kw": float(kirchhoff["leak_kw"]),

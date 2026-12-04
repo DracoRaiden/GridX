@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Activity, ChevronDown, CloudSun, Database, Moon, Pause, Play, RotateCcw, ScanLine, StepForward, Sun, UserRound } from "lucide-react";
 import { checkHealth, getCurrentWeather, resetSim, tickSim } from "@/lib/api";
-import { WEATHER_LOCATIONS, type GridState, type WeatherLocation, type WeatherResponse } from "@/types/grid";
+import { WEATHER_LOCATIONS, type BillAuditResponse, type GridState, type WeatherLocation, type WeatherResponse } from "@/types/grid";
 import BillScannerModal from "./BillScannerModal";
 import WeatherPill from "./WeatherPill";
 
@@ -18,6 +18,7 @@ interface Props {
   roleLabel: string;
   weatherLocation: WeatherLocation;
   onWeatherLocationChange: (location: WeatherLocation) => void;
+  onBillAuditComplete: (result: BillAuditResponse) => void;
 }
 
 export default function TopControlBar({
@@ -30,6 +31,7 @@ export default function TopControlBar({
   roleLabel,
   weatherLocation,
   onWeatherLocationChange,
+  onBillAuditComplete,
 }: Props) {
   const [apiStatus, setApiStatus] = useState<"checking" | "online" | "offline">("checking");
   const [weather, setWeather] = useState<WeatherResponse | null>(null);
@@ -148,7 +150,7 @@ export default function TopControlBar({
           <Link href="/" className="flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[9px] font-semibold solis-muted hover:border-orange-500/40 hover:text-orange-500" title="Change demo role"><UserRound className="h-3.5 w-3.5" /><span className="hidden xl:inline">{roleLabel}</span><ChevronDown className="hidden h-3 w-3 xl:block" /></Link>
         </div>
       </header>
-      <BillScannerModal open={billOpen} onClose={() => setBillOpen(false)} notify={notify} />
+      <BillScannerModal open={billOpen} onClose={() => setBillOpen(false)} notify={notify} onAuditComplete={onBillAuditComplete} />
     </>
   );
 }

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Activity, Bot, FileSearch, Gauge, House, Landmark, Mic, Play, Zap } from "lucide-react";
 import { isFirebaseConfigured } from "@/lib/firebase";
-import { WEATHER_LOCATIONS, type WeatherLocation } from "@/types/grid";
+import { WEATHER_LOCATIONS, type BillAuditResponse, type DigitalTwinProfile, type WeatherLocation } from "@/types/grid";
 import { useGridRealtime } from "@/hooks/useGridRealtime";
 import type { DashboardView } from "@/lib/dashboard";
 import type { ToastState } from "@/components/ToastBanner";
@@ -48,6 +48,7 @@ export default function DashboardPage() {
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [roleLabel, setRoleLabel] = useState("Sector C Admin");
   const [weatherLocation, setWeatherLocation] = useState<WeatherLocation>("Swabi");
+  const [digitalTwinProfile, setDigitalTwinProfile] = useState<DigitalTwinProfile | null>(null);
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [billOpen, setBillOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(() =>
@@ -55,6 +56,9 @@ export default function DashboardPage() {
   );
   const notify = useCallback((message: string, type: "success" | "error" = "success") => {
     setToast({ id: Date.now(), type, message });
+  }, []);
+  const handleBillAuditComplete = useCallback((result: BillAuditResponse) => {
+    setDigitalTwinProfile(result.digital_twin_profile);
   }, []);
 
   useEffect(() => {
@@ -112,6 +116,10 @@ export default function DashboardPage() {
     setBillOpen(false);
   };
   const nodes = getSocietyNodes(realtime.houses, realtime.grid);
+  const storedProfiles = [realtime.houses.house_a.digital_twin_profile, realtime.houses.house_b.digital_twin_profile]
+    .filter((profile): profile is DigitalTwinProfile => profile != null)
+    .sort((left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at));
+  const activeDigitalTwinProfile = digitalTwinProfile ?? storedProfiles[0] ?? null;
   const isResident = roleLabel.toLowerCase().includes("owner");
   const dashboardTitle = isResident && view === "overview" ? "My Home Energy" : viewTitles[view];
 
@@ -129,6 +137,7 @@ export default function DashboardPage() {
           roleLabel={roleLabel}
           weatherLocation={weatherLocation}
           onWeatherLocationChange={setWeatherLocation}
+          onBillAuditComplete={handleBillAuditComplete}
         />
         <main className="mx-auto max-w-[1720px] space-y-4 p-4 lg:p-5">
           {view === "overview" && isResident && <>
@@ -166,7 +175,7 @@ export default function DashboardPage() {
             <SocietyNodeTable grid={realtime.grid} houses={realtime.houses} firebaseConnected={realtime.firebaseConnected} onInspect={inspectNode} />
           </>}
 
-          {view === "simulator" && <DaySimulationPanel notify={notify} />}
+          {view === "simulator" && <DaySimulationPanel notify={notify} digitalTwinProfile={activeDigitalTwinProfile} onDigitalTwinProfileChange={setDigitalTwinProfile} />}
 
           {view === "docs" && <DemoDocumentation resident={isResident} />}
 
@@ -182,14 +191,14 @@ export default function DashboardPage() {
             <div className="grid items-start gap-4 xl:grid-cols-2">
               <section className="space-y-3">
                 {!billOpen && <div className="solis-card p-5"><div className="flex items-center gap-2"><FileSearch className="h-5 w-5 text-orange-500" /><div><h2 className="text-sm font-bold">Pakistani Bill Audit • VLM</h2><p className="text-[10px] solis-muted">Upload a PESCO / LESCO bill or run one of the sample audits.</p></div></div><div className="mt-5 rounded-xl border border-dashed p-6 text-center" style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}><p className="text-xs font-semibold">Audit your 2026 net-billing losses</p><p className="mx-auto mt-2 max-w-md text-[10px] leading-5 solis-muted">Extract monthly units, export credits, and estimated local P2P savings. Your updated guardrails are reflected in the live house view when Firebase is connected.</p><button onClick={() => setBillOpen(true)} className="mt-4 rounded-lg bg-orange-500 px-4 py-2.5 text-xs font-bold text-white hover:bg-orange-400">Open Bill Scanner</button><div className="mt-4 flex flex-wrap justify-center gap-2 text-[9px] solis-muted"><span className="rounded-full border px-2 py-1" style={{ borderColor: "var(--solis-border)" }}>PESCO sample</span><span className="rounded-full border px-2 py-1" style={{ borderColor: "var(--solis-border)" }}>LESCO sample</span><span className="rounded-full border px-2 py-1" style={{ borderColor: "var(--solis-border)" }}>JPG / PNG / WebP</span></div></div></div>}
-                {billOpen && <BillScannerModal open inline onClose={() => setBillOpen(false)} notify={notify} />}
+                {billOpen && <BillScannerModal open inline onClose={() => setBillOpen(false)} notify={notify} onAuditComplete={handleBillAuditComplete} />}
               </section>
               <div className="space-y-3"><div className="solis-card p-4"><div className="flex items-center gap-2"><Bot className="h-4 w-4 text-cyan-500" /><h3 className="text-xs font-bold">Guardrails stay in sync</h3></div><p className="mt-2 text-[10px] leading-5 solis-muted">Voice and bill-audit changes use the FastAPI endpoints. Watch the House 14-A and Workshop cards on Microgrid Overview for synchronized telemetry.</p><a href="/voice-agent" className="mt-3 inline-flex items-center gap-2 text-[10px] font-semibold text-emerald-500"><Mic className="h-3.5 w-3.5" />Open the Voice Agent</a><div className="mt-3 flex items-center gap-2 text-[9px] text-cyan-500"><Landmark className="h-3.5 w-3.5" />Resident • Society • Grid-Guardian</div></div></div>
             </div>
           </>}
         </main>
       </div>
-      {view !== "bill-audit" && <BillScannerModal open={billOpen} onClose={() => setBillOpen(false)} notify={notify} />}
+      {view !== "bill-audit" && <BillScannerModal open={billOpen} onClose={() => setBillOpen(false)} notify={notify} onAuditComplete={handleBillAuditComplete} />}
       <ToastBanner toast={toast} onClose={() => setToast(null)} />
     </div>
   );

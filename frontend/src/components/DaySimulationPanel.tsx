@@ -3,10 +3,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Activity, AlertTriangle, CheckCircle2, FileUp, HelpCircle, Pause, Play, RotateCcw, Sparkles, Zap } from "lucide-react";
 import { scanBill } from "@/lib/api";
+import type { DigitalTwinProfile } from "@/types/grid";
 import { simulateDay, simulationSummary } from "@/lib/daySimulation";
 
 interface Props {
   notify: (message: string, type?: "success" | "error") => void;
+  digitalTwinProfile?: DigitalTwinProfile | null;
+  onDigitalTwinProfileChange?: (profile: DigitalTwinProfile) => void;
 }
 
 const DEMO_VALUES = { systemKw: 8, dailyProductionKwh: 32, dailyConsumptionKwh: 18 };
@@ -20,13 +23,14 @@ function clockTime(step: number): string {
   return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
-export default function DaySimulationPanel({ notify }: Props) {
+export default function DaySimulationPanel({ notify, digitalTwinProfile, onDigitalTwinProfileChange }: Props) {
   const [inputs, setInputs] = useState(DEMO_VALUES);
   const [inputSource, setInputSource] = useState("Demo values");
   const [step, setStep] = useState(0);
   const [running, setRunning] = useState(false);
   const [billLoading, setBillLoading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const appliedProfileRef = useRef<string | null>(null);
   const result = useMemo(() => simulateDay(inputs), [inputs]);
   const finished = step >= 48;
   const isPlaying = running && !finished;
@@ -39,6 +43,19 @@ export default function DaySimulationPanel({ notify }: Props) {
     }, 250);
     return () => window.clearInterval(timer);
   }, [isPlaying]);
+
+  useEffect(() => {
+    if (!digitalTwinProfile || appliedProfileRef.current === digitalTwinProfile.updated_at) return;
+    appliedProfileRef.current = digitalTwinProfile.updated_at;
+    setInputs({
+      systemKw: digitalTwinProfile.system_kw,
+      dailyProductionKwh: digitalTwinProfile.daily_production_kwh,
+      dailyConsumptionKwh: digitalTwinProfile.daily_consumption_kwh,
+    });
+    setInputSource(`Bill estimate • ${digitalTwinProfile.utility_provider}`);
+    setRunning(false);
+    setStep(0);
+  }, [digitalTwinProfile]);
 
   const start = () => {
     if (finished) setStep(0);
@@ -64,14 +81,13 @@ export default function DaySimulationPanel({ notify }: Props) {
     setBillLoading(true);
     try {
       const bill = await scanBill({ file, sampleId });
-      const dailyConsumptionKwh = (bill.peak_units_kwh + bill.off_peak_units_kwh) / 30;
-      const dailyProductionKwh = bill.exported_solar_kwh / 30;
+      onDigitalTwinProfileChange?.(bill.digital_twin_profile);
       setInputs({
-        systemKw: Number((dailyProductionKwh / 4.5).toFixed(1)),
-        dailyProductionKwh: Number(dailyProductionKwh.toFixed(1)),
-        dailyConsumptionKwh: Number(dailyConsumptionKwh.toFixed(1)),
+        systemKw: bill.digital_twin_profile.system_kw,
+        dailyProductionKwh: bill.digital_twin_profile.daily_production_kwh,
+        dailyConsumptionKwh: bill.digital_twin_profile.daily_consumption_kwh,
       });
-      setInputSource(`Bill estimate • ${bill.utility_provider}`);
+      setInputSource(`Bill estimate • ${bill.digital_twin_profile.utility_provider}`);
       reset();
       notify("Bill totals converted to estimated daily values");
     } catch (error) {

@@ -6,7 +6,7 @@ import { FileImage, ScanLine, Upload, X } from "lucide-react";
 import { scanBill } from "@/lib/api";
 import type { BillAuditResponse } from "@/types/grid";
 
-export default function BillScannerModal({ open, onClose, notify, inline = false }: { open: boolean; onClose: () => void; notify: (message: string, type?: "success" | "error") => void; inline?: boolean }) {
+export default function BillScannerModal({ open, onClose, notify, inline = false, onAuditComplete }: { open: boolean; onClose: () => void; notify: (message: string, type?: "success" | "error") => void; inline?: boolean; onAuditComplete?: (result: BillAuditResponse) => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -16,7 +16,7 @@ export default function BillScannerModal({ open, onClose, notify, inline = false
   if (!open) return null;
   const submit = async (params: { file?: File; sampleId?: "pesco_1" | "lesco_1" }) => {
     setLoading(true);
-    try { const data = await scanBill(params); setResult(data); notify("Bill audited and guardrails applied"); }
+    try { const data = await scanBill(params); setResult(data); onAuditComplete?.(data); notify("Bill audited; guardrails and digital twin personalized"); }
     catch (error) { notify(error instanceof Error ? error.message : "Bill scan failed", "error"); }
     finally { setLoading(false); }
   };
@@ -51,6 +51,7 @@ export default function BillScannerModal({ open, onClose, notify, inline = false
                   <div className="grid grid-cols-2 gap-2 text-[10px]"><div className="solis-panel rounded p-2"><p className="solis-muted">Current bill</p><b>Rs. {formatPkr(result.total_bill_pkr)}</b></div><div className="solis-panel rounded p-2"><p className="solis-muted">{isProsumer ? "Net-billing export loss" : "Effective grid tariff"}</p><b className={isProsumer ? "text-red-500" : "text-orange-500"}>{isProsumer ? `Rs. ${formatPkr(result.net_billing_loss_pkr)}` : `Rs. ${result.effective_tariff_pkr.toFixed(1)}/kWh`}</b></div></div>
                   <div className="rounded border border-emerald-500/20 bg-emerald-500/5 p-3"><p className="text-[9px] text-emerald-500">{isProsumer ? "Projected Echo-Grid Prosumer Earnings Gain" : "Projected Echo-Grid Consumer Savings"}</p><p className="font-mono text-lg font-bold text-emerald-500">{isProsumer ? "+" : ""}Rs. {formatPkr(result.estimated_echogrid_monthly_savings_pkr)} / month</p></div>
                   <div className="rounded border border-cyan-500/20 bg-cyan-500/5 p-3 text-[10px]"><b className="text-cyan-500">Applied Agent Guardrails</b><p className="mt-1 solis-muted">Battery ≥ {result.recommended_guardrails.min_battery_guardrail}% • Workshop max Rs. {result.recommended_guardrails.max_buy_price_pkr}/kWh</p></div>
+                  <div className="rounded border border-orange-500/20 bg-orange-500/5 p-3 text-[10px]"><b className="text-orange-500">Digital twin personalized automatically</b><p className="mt-1 solis-muted">{result.target_house === "house_a" ? "House 14-A" : "Plaza Shop 4-B"} • {result.digital_twin_profile.system_kw.toFixed(1)} kW estimated solar • {result.digital_twin_profile.daily_production_kwh.toFixed(1)} kWh/day production • {result.digital_twin_profile.daily_consumption_kwh.toFixed(1)} kWh/day consumption</p><p className="mt-1 text-[9px] solis-muted">Bill-derived estimates now configure the live simulation and day-demo profile.</p></div>
                   <p className="text-[10px] leading-5 solis-muted">{result.summary}</p>
                 </div>
               )}

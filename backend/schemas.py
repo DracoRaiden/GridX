@@ -18,6 +18,9 @@ GridStatus = Literal["NORMAL", "WARNING", "CRITICAL", "THROTTLED", "ISOLATED"]
 ActiveScenario = Literal["NONE", "CLOUD_DROP", "PEAK_SPIKE", "KUNDA_THEFT", "MASJID_MODE"]
 ScenarioType = Literal["CLOUD_DROP", "PEAK_SPIKE", "KUNDA_THEFT", "MASJID_MODE", "CLEAR"]
 WeatherLocation = Literal["Swabi", "Peshawar", "Lahore", "Islamabad"]
+CityKey = Literal["swabi", "peshawar", "lahore", "islamabad"]
+WeatherTrend = Literal["DROPPING", "RISING", "STABLE"]
+WeatherSource = Literal["open-meteo-live", "synthetic-fallback", "clear-sky-demo"]
 
 
 class KundaAlert(BaseModel):
@@ -54,6 +57,16 @@ class GridState(BaseModel):
     weather: Optional[WeatherSnapshot] = None
 
 
+class DigitalTwinProfile(BaseModel):
+    system_kw: float
+    daily_production_kwh: float
+    daily_consumption_kwh: float
+    utility_provider: str
+    billing_month: str
+    source: str = "bill_estimate"
+    updated_at: str
+
+
 class ProsumerHouseState(BaseModel):
     name: str = "House 14-A (Solar Villa)"
     role: Literal["PROSUMER"] = "PROSUMER"
@@ -64,6 +77,7 @@ class ProsumerHouseState(BaseModel):
     wallet_pkr: float = 1000.0
     wapda_baseline_pkr: float = 1000.0
     masjid_donation_kwh: float = 0.0
+    digital_twin_profile: Optional["DigitalTwinProfile"] = None
 
 
 class ConsumerHouseState(BaseModel):
@@ -75,6 +89,7 @@ class ConsumerHouseState(BaseModel):
     max_buy_price_pkr: float = 45.0
     wallet_pkr: float = 5000.0
     saved_vs_grid_pkr: float = 0.0
+    digital_twin_profile: Optional["DigitalTwinProfile"] = None
 
 
 class MasjidState(BaseModel):
@@ -259,6 +274,7 @@ class BillAuditResponse(BaseModel):
     target_house: str = "house_a"
     applied_guardrails: Dict[str, Any] = Field(default_factory=dict)
     analysis_source: str = "groq_vision"
+    digital_twin_profile: DigitalTwinProfile
 
 
 class VoiceCommandResponse(BaseModel):

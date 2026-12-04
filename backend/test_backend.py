@@ -312,9 +312,13 @@ def test_b_guardrail_persistence_loop(client: TestClient) -> None:
     assert pesco["current_net_billing_income_pkr"] == 8250.0
     assert pesco["echogrid_projected_income_pkr"] == 22875.0
     assert pesco["estimated_echogrid_monthly_savings_pkr"] == 14625.0
+    assert pesco["digital_twin_profile"]["daily_consumption_kwh"] == 14.0
+    assert pesco["digital_twin_profile"]["daily_production_kwh"] == 39.0
+    assert pesco["digital_twin_profile"]["system_kw"] == 8.67
 
     st_after_pesco = firebase_manager.get_state()
     assert st_after_pesco["houses"]["house_a"]["min_battery_guardrail"] == 35.0
+    assert st_after_pesco["houses"]["house_a"]["digital_twin_profile"]["daily_production_kwh"] == 39.0
 
     # 2. Bill scan uploaded PNG (lesco_1 -> CONSUMER math)
     lesco_bytes, lesco_mime, _ = get_sample_bill("lesco_1")
@@ -329,6 +333,8 @@ def test_b_guardrail_persistence_loop(client: TestClient) -> None:
     assert lesco["current_grid_cost_pkr"] == 48750.0
     assert lesco["echogrid_projected_cost_pkr"] == 30000.0
     assert lesco["estimated_echogrid_monthly_savings_pkr"] == 18750.0
+    assert lesco["digital_twin_profile"]["daily_consumption_kwh"] == 25.0
+    assert lesco["digital_twin_profile"]["daily_production_kwh"] == 0.0
     assert firebase_manager.get_state()["houses"]["house_b"]["max_buy_price_pkr"] == 42.0
 
     # 3. Voice command overriding guardrails to 55% battery reserve + 2.5 kWh Masjid donation

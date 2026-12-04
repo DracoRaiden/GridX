@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from llm_client import GroqLLMClient, llm_client as default_llm_client
 import physics
 from solar_weather import get_current_weather, ground_solar_profile
+from generate_data import get_step_profile
 from schemas import (
     ActiveTrade,
     AgentLog,
@@ -33,7 +34,7 @@ import weather_service
 
 logger = logging.getLogger(__name__)
 
-DIESEL_BACKUP_PKR: float = 95.0
+DIESEL_BACKUP_PKR: float = physics.DIESEL_BACKUP_PKR
 MIN_ASK_PKR: float = 35.0
 MAX_ASK_PKR: float = 48.0
 
@@ -43,8 +44,11 @@ MAX_ASK_PKR: float = 48.0
 
 PROSUMER_SYSTEM_PROMPT: str = (
     "You are ProsumerAgent for House 14-A (Solar Villa) in a 2026 KP Pakistan private society microgrid. "
-    "You MUST call check_surplus_and_battery_guardrail and get_market_benchmarks before deciding. "
+    "You MUST call check_surplus_and_battery_guardrail, get_market_benchmarks, and "
+    "plan_evening_peak_arbitrage before deciding. "
     "Never offer more kWh than sellable_kwh and never violate min_battery_guardrail. "
+    "Respect the planner's offerable_kwh and reserve the modeled evening energy for the 18:00-22:00 "
+    "Rs. 65 peak and 19:00-21:00 load-shedding window. "
     "Factor in cloud_cover_pct and next-hour irradiance trend: if trend=='DROPPING' or cloud_cover_pct>=60, "
     "keep a slightly safer battery buffer before offering surplus. "
     "Cite the city and irradiance/cloud reading concisely in reasoning "
@@ -58,8 +62,9 @@ PROSUMER_SYSTEM_PROMPT: str = (
 CONSUMER_SYSTEM_PROMPT: str = (
     "You are ConsumerAgent for Plaza Shop 4-B (Workshop) in a 2026 KP Pakistan private society microgrid. "
     "You MUST call evaluate_offer_vs_grid before deciding. "
-    "Never exceed max_buy_price_pkr or wallet affordability. "
-    "If within_price_cap is true and ask_price_pkr < wapda_tariff_pkr and recommended_kwh > 0, "
+    "Never exceed max_buy_price_pkr or wallet affordability. During 19:00-21:00 load shedding, "
+    "compare a local offer with Rs. 95/kWh diesel backup while respecting the same buy cap. "
+    "If within_price_cap is true and ask_price_pkr < backup_tariff_pkr and recommended_kwh > 0, "
     "set action='ACCEPT_P2P', accepted_kwh=recommended_kwh, and clearing_price_pkr=ask_price_pkr. "
     "Return ONLY valid JSON: "
     '{"action":"ACCEPT_P2P|COUNTER_P2P|BUY_GRID","accepted_kwh":0.0,"clearing_price_pkr":40.0,"reasoning":"concise 1-sentence reason with exact numbers"}'
@@ -100,6 +105,17 @@ PROSUMER_TOOLS: List[Dict[str, Any]] = [
             "description": (
                 "Return 2026 net-billing solar export rate (11.0 PKR/kWh), current WAPDA tariff, "
                 "society transit fee (8.0), platform fee (1.5), and 40.0 PKR P2P clearing benchmark."
+            ),
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "plan_evening_peak_arbitrage",
+            "description": (
+                "Look ahead across the 18:00-22:00 peak, preserve the Masjid pledge and "
+                "House 14-A battery reserve for 19:00-21:00 load shedding, and report safe offerable energy."
             ),
             "parameters": {"type": "object", "properties": {}, "required": []},
         },
@@ -223,6 +239,7 @@ def _compute_prosumer_telemetry(
         "battery_pct": round(batt_pct, 2),
         "min_battery_guardrail_pct": round(min_guardrail_pct, 2),
         "battery_above_guardrail_kwh": round(batt_above_guardrail_kwh, 4),
+        "battery_kwh": round(batt_kwh, 4),
         "charity_active": charity_active,
         "masjid_donation_kwh": masjid_donation_kwh,
         "sellable_kwh": sellable_kwh,
@@ -251,6 +268,21 @@ class ProsumerAgent:
         weather_snapshot: Optional[Dict[str, Any]] = None,
     ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         telemetry = _compute_prosumer_telemetry(state, profile, active_scenario)
+        peak_plan = physics.plan_evening_peak_arbitrage(state, profile, active_scenario)
+        raw_sellable_kwh = float(telemetry["sellable_kwh"])
+        if peak_plan["active"]:
+            offerable_kwh = max(
+                0.0,
+                float(telemetry["live_surplus_kwh"])
+                + float(telemetry["battery_kwh"])
+                - float(peak_plan["target_battery_kwh"]),
+            )
+            offerable_kwh = min(raw_sellable_kwh, offerable_kwh)
+        else:
+            offerable_kwh = raw_sellable_kwh
+        peak_plan["offerable_kwh"] = round(offerable_kwh, 4)
+        telemetry["offerable_kwh"] = round(offerable_kwh, 4)
+        telemetry["peak_arbitrage_plan"] = peak_plan
         wapda_tariff = float(profile["wapda_tariff_pkr"])
         house_b_demand_kwh = round(
             max(0.0, (float(profile["house_b_load_kw"]) - float(profile.get("house_b_solar_kw", 0.0))) * physics.STEP_HOURS),
@@ -297,9 +329,13 @@ class ProsumerAgent:
         def get_market_benchmarks() -> Dict[str, Any]:
             return benchmarks
 
+        def plan_evening_peak_arbitrage() -> Dict[str, Any]:
+            return peak_plan
+
         tool_registry: Dict[str, Callable[..., Any]] = {
             "check_surplus_and_battery_guardrail": check_surplus_and_battery_guardrail,
             "get_market_benchmarks": get_market_benchmarks,
+            "plan_evening_peak_arbitrage": plan_evening_peak_arbitrage,
         }
 
         compact_snapshot = json.dumps(
@@ -316,7 +352,8 @@ class ProsumerAgent:
                 "min_guardrail_pct": telemetry["min_battery_guardrail_pct"],
                 "house_b_demand_kwh": house_b_demand_kwh,
                 "wapda_tariff_pkr": wapda_tariff,
-                "weather": get_live_weather_grounding(),
+                "evening_plan": peak_plan,
+                "weather": weather_reading,
             },
             separators=(",", ":"),
         )
@@ -333,8 +370,18 @@ class ProsumerAgent:
         )
 
         sellable_kwh = float(telemetry["sellable_kwh"])
+        effective_sellable_kwh = float(telemetry["offerable_kwh"])
         charity_active = bool(telemetry["charity_active"])
         masjid_kwh = float(telemetry["masjid_donation_kwh"])
+        peak_plan_note = ""
+        if peak_plan["active"]:
+            peak_plan_note = (
+                f" Evening look-ahead reserves {peak_plan['target_battery_kwh']:.1f} kWh "
+                f"(including {peak_plan['planned_masjid_kwh']:.1f} kWh Masjid pledge) for "
+                f"{peak_plan['forecast_load_shedding_kwh']:.1f} kWh forecast load shedding; "
+                f"modeled peak/outage avoidance Rs {peak_plan['estimated_avoided_cost_pkr']:.0f} "
+                f"vs Rs {peak_plan['estimated_seller_net_if_sold_now_pkr']:.0f} if reserved energy sold now."
+            )
 
         source_tag = (
             "Open-Meteo"
@@ -360,11 +407,11 @@ class ProsumerAgent:
                 buffered_batt_kwh = max(
                     0.0, float(telemetry["battery_above_guardrail_kwh"]) - extra_buffer_kwh
                 )
-                effective_sellable_kwh = round(
-                    max(0.0, float(telemetry["live_surplus_kwh"]) + buffered_batt_kwh), 4
+                weather_limited_kwh = round(
+                    max(0.0, float(telemetry["live_surplus_kwh"]) + buffered_batt_kwh),
+                    4,
                 )
-            else:
-                effective_sellable_kwh = sellable_kwh
+                effective_sellable_kwh = min(effective_sellable_kwh, weather_limited_kwh)
 
             if effective_sellable_kwh > 0.0 and house_b_demand_kwh > 0.0:
                 offer_kwh = round(min(effective_sellable_kwh, house_b_demand_kwh), 4)
@@ -403,7 +450,7 @@ class ProsumerAgent:
                 "action": action,
                 "offer_kwh": offer_kwh,
                 "ask_price_pkr": ask_price,
-                "reasoning": reasoning,
+                "reasoning": reasoning + peak_plan_note,
                 "source": "deterministic",
             }
             return decision, {
@@ -422,22 +469,28 @@ class ProsumerAgent:
             _clamp(_safe_float(raw_decision.get("ask_price_pkr"), physics.P2P_CLEARING_PKR), MIN_ASK_PKR, MAX_ASK_PKR),
             2,
         )
-        raw_offer = _safe_float(raw_decision.get("offer_kwh"), min(sellable_kwh, house_b_demand_kwh))
+        raw_offer = _safe_float(
+            raw_decision.get("offer_kwh"),
+            min(effective_sellable_kwh, house_b_demand_kwh),
+        )
 
-        if action in {"HOLD_BATTERY", "EXPORT_GRID"} or sellable_kwh <= 0.0:
+        if action in {"HOLD_BATTERY", "EXPORT_GRID"} or effective_sellable_kwh <= 0.0:
             offer_kwh = 0.0
         else:
-            if raw_offer <= 0.0 and sellable_kwh > 0.0 and house_b_demand_kwh > 0.0 and action == "OFFER_P2P":
-                raw_offer = min(sellable_kwh, house_b_demand_kwh)
-            offer_kwh = round(_clamp(raw_offer, 0.0, sellable_kwh), 4)
+            if raw_offer <= 0.0 and effective_sellable_kwh > 0.0 and house_b_demand_kwh > 0.0 and action == "OFFER_P2P":
+                raw_offer = min(effective_sellable_kwh, house_b_demand_kwh)
+            offer_kwh = round(_clamp(raw_offer, 0.0, effective_sellable_kwh), 4)
+            if offer_kwh <= 0.0 and action == "OFFER_P2P":
+                action = "HOLD_BATTERY"
 
         if charity_active and masjid_kwh > 0.0 and action != "DONATE_MASJID":
             action = "DONATE_MASJID"
 
         reasoning = str(raw_decision.get("reasoning", "")).strip() or (
             f"{weather_cite} -> {action} ({offer_kwh:.2f} kWh @ Rs {ask_price:.1f}/kWh; "
-            f"sellable {sellable_kwh:.2f} kWh above {telemetry['min_battery_guardrail_pct']:.0f}% guardrail)."
+            f"offerable {effective_sellable_kwh:.2f} kWh above the active reserve)."
         )
+        reasoning += peak_plan_note
 
         decision = {
             "action": action,
@@ -478,6 +531,8 @@ class ConsumerAgent:
         demand_kwh = round(max(0.0, (house_b_load_kw - house_b_solar_kw) * physics.STEP_HOURS), 4)
         max_buy_price = float(house_b.get("max_buy_price_pkr", 45.0))
         wallet_b = max(0.0, float(house_b.get("wallet_pkr", 5000.0)))
+        load_shedding_active = physics.is_load_shedding_window(str(profile["sim_time"]))
+        backup_tariff = DIESEL_BACKUP_PKR if load_shedding_active else wapda_tariff
 
         def evaluate_offer_vs_grid(
             offer_kwh: float = offer_kwh,
@@ -493,13 +548,15 @@ class ConsumerAgent:
                 "max_buy_price_pkr": round(max_buy_price, 2),
                 "wapda_tariff_pkr": round(wapda_tariff, 2),
                 "diesel_backup_pkr": DIESEL_BACKUP_PKR,
+                "backup_tariff_pkr": backup_tariff,
+                "load_shedding_active": load_shedding_active,
                 "wallet_pkr": round(wallet_b, 2),
                 "demand_kwh": demand_kwh,
                 "max_affordable_kwh": max_affordable_kwh,
                 "recommended_kwh": recommended_kwh,
                 "within_price_cap": price <= max_buy_price,
                 "savings_vs_wapda_per_kwh": round(wapda_tariff - price, 2),
-                "savings_vs_diesel_per_kwh": round(DIESEL_BACKUP_PKR - price, 2),
+                "savings_vs_backup_per_kwh": round(backup_tariff - price, 2),
             }
 
         eval_snapshot = evaluate_offer_vs_grid(offer_kwh, ask_price_pkr)
@@ -516,6 +573,8 @@ class ConsumerAgent:
                 "demand_kwh": demand_kwh,
                 "max_buy_price_pkr": max_buy_price,
                 "wapda_tariff_pkr": wapda_tariff,
+                "backup_tariff_pkr": backup_tariff,
+                "load_shedding_active": load_shedding_active,
                 "wallet_pkr": round(wallet_b, 2),
             },
             separators=(",", ":"),
@@ -536,15 +595,15 @@ class ConsumerAgent:
         within_cap = bool(eval_snapshot["within_price_cap"])
 
         if raw_decision is None:
-            if within_cap and ask_price_pkr < wapda_tariff and recommended_kwh > 0.0:
+            if within_cap and ask_price_pkr < backup_tariff and recommended_kwh > 0.0:
                 decision = {
                     "action": "ACCEPT_P2P",
                     "accepted_kwh": recommended_kwh,
                     "clearing_price_pkr": round(ask_price_pkr, 2),
                     "reasoning": (
                         f"Accepted {recommended_kwh:.2f} kWh @ Rs {ask_price_pkr:.1f}/kWh "
-                        f"(under Rs {max_buy_price:.1f} cap; saves Rs {wapda_tariff - ask_price_pkr:.1f}/kWh vs "
-                        f"Rs {wapda_tariff:.1f} grid and Rs {DIESEL_BACKUP_PKR - ask_price_pkr:.1f}/kWh vs diesel)."
+                        f"(under Rs {max_buy_price:.1f} cap; saves Rs {backup_tariff - ask_price_pkr:.1f}/kWh "
+                        f"vs {'diesel backup' if load_shedding_active else 'grid'} at Rs {backup_tariff:.1f})."
                     ),
                     "source": "deterministic",
                 }
@@ -567,7 +626,7 @@ class ConsumerAgent:
                     "accepted_kwh": 0.0,
                     "clearing_price_pkr": round(wapda_tariff, 2),
                     "reasoning": (
-                        f"Fallback to grid @ Rs {wapda_tariff:.1f}/kWh "
+                        f"Fallback to {'diesel backup' if load_shedding_active else 'grid'} @ Rs {backup_tariff:.1f}/kWh "
                         f"(affordable {eval_snapshot['max_affordable_kwh']:.2f} kWh, cap Rs {max_buy_price:.1f})."
                     ),
                     "source": "deterministic",
@@ -599,7 +658,8 @@ class ConsumerAgent:
 
         reasoning = str(raw_decision.get("reasoning", "")).strip() or (
             f"{action}: {accepted_kwh:.2f} kWh @ Rs {clearing_price:.1f}/kWh vs "
-            f"Rs {wapda_tariff:.1f}/kWh grid (cap Rs {max_buy_price:.1f})."
+            f"Rs {backup_tariff:.1f}/kWh {'diesel backup' if load_shedding_active else 'grid'} "
+            f"(cap Rs {max_buy_price:.1f})."
         )
 
         decision = {
@@ -783,8 +843,17 @@ class MicrogridOrchestrator:
         new_step_index = (int(grid.get("step_index", 0)) + int(step_delta)) % 48
         active_scenario = str(grid.get("active_scenario", "NONE") or "NONE").strip().upper()
 
-        base_profile = get_step_profile(new_step_index)
+        base_profile = physics.apply_digital_twin_profile(state, get_step_profile(new_step_index))
         profile, injected_leak_kw = physics.apply_scenario_modifiers(base_profile, active_scenario)
+        profile = self.prosumer.ground_profile(profile, weather_location)
+        weather_snapshot = weather_service.to_weather_snapshot(
+            weather_service.get_step_weather(
+                weather_service.normalize_city(weather_location),
+                new_step_index,
+                use_live_weather=weather_service.is_live_weather_enabled(),
+            )
+        )
+        profile["weather_snapshot"] = weather_snapshot
 
         sim_time = str(profile["sim_time"])
         solar_kw = float(profile["house_a_solar_kw"])
@@ -795,7 +864,13 @@ class MicrogridOrchestrator:
         kirchhoff = physics.run_kirchhoff_check(house_a_net_kw, house_b_load_kw, injected_leak_kw)
 
         # Token-efficiency short-circuit: zero solar + no active chaos scenario -> deterministic monitor
-        if solar_kw <= 0.0 and active_scenario == "NONE" and not kirchhoff["detected"] and not kirchhoff["overload"]:
+        if (
+            solar_kw <= 0.0
+            and active_scenario == "NONE"
+            and not kirchhoff["detected"]
+            and not kirchhoff["overload"]
+            and not physics.is_peak_arbitrage_window(sim_time)
+        ):
             next_state, _ = physics.step_microgrid_deterministic(
                 state,
                 step_delta=step_delta,
@@ -856,7 +931,7 @@ class MicrogridOrchestrator:
                 "action": prosumer_dec["action"],
                 "message": (
                     f"{prosumer_dec['reasoning']} "
-                    f"[solar={p_tel['solar_kw']:.2f}kW, sellable={p_tel['sellable_kwh']:.2f}kWh, "
+                    f"[solar={p_tel['solar_kw']:.2f}kW, tradeable={p_tel['offerable_kwh']:.2f}kWh, "
                     f"batt={p_tel['battery_pct']:.1f}%/{p_tel['min_battery_guardrail_pct']:.0f}%, "
                     f"ask=Rs{prosumer_dec['ask_price_pkr']:.1f}] {weather_message}"
                 ),
@@ -938,6 +1013,11 @@ class MicrogridOrchestrator:
             guardian_approved=guardian_approved,
             profile_override=profile,
             injected_leak_kw=injected_leak_kw,
+            battery_reserve_kwh=(
+                float(p_tel["peak_arbitrage_plan"]["target_battery_kwh"])
+                if p_tel["peak_arbitrage_plan"]["active"]
+                else None
+            ),
         )
 
         # Propagate Guardian's identified isolated_node into kunda_alert if leak detected

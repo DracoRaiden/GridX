@@ -24,6 +24,7 @@ import math
 import re
 import struct
 import wave
+from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from llm_client import optimize_image_for_vision
@@ -510,6 +511,21 @@ def scan_and_audit_bill(
         current_monthly_bill_pkr = float(fallback_extraction["current_monthly_bill_pkr"])
 
     role = "PROSUMER" if exported_solar_kwh > 0.0 else "CONSUMER"
+    daily_consumption_kwh = round(min(100.0, monthly_units_kwh / 30.0), 2)
+    daily_production_kwh = (
+        round(min(135.0, (monthly_units_kwh + exported_solar_kwh) / 30.0), 2)
+        if role == "PROSUMER"
+        else 0.0
+    )
+    digital_twin_profile = {
+        "system_kw": round(daily_production_kwh / 4.5, 2),
+        "daily_production_kwh": daily_production_kwh,
+        "daily_consumption_kwh": daily_consumption_kwh,
+        "utility_provider": provider,
+        "billing_month": billing_month,
+        "source": "bill_estimate",
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
 
     # Step B: Deterministic 2026 NEPRA Net-Billing Financial Audit (Python Math Only)
     current_state = firebase_mgr.get_state()
@@ -559,13 +575,15 @@ def scan_and_audit_bill(
             f"(@ Rs. {SOLAR_EXPORT_PKR:.1f}/kWh) vs Rs. {echogrid_projected_income_pkr:,.0f} on "
             f"Echo-Grid P2P (@ Rs. {SELLER_NET_PKR:.2f}/kWh seller net) — recovering "
             f"+Rs. {monthly_net_gain_pkr:,.0f}/month. Auto-configured House 14-A battery guardrail "
-            f"to {recommended_min_batt:.1f}%."
+            f"to {recommended_min_batt:.1f}%; personalized its digital twin to "
+            f"{daily_production_kwh:.1f} kWh/day production and {daily_consumption_kwh:.1f} kWh/day use."
         )
         log_msg = (
             f"Audited {provider} PROSUMER bill ({source_tag}, {units:.0f} kWh solar export): "
             f"2026 net-billing Rs {current_net_billing_income_pkr:,.0f} vs Echo-Grid Rs "
             f"{echogrid_projected_income_pkr:,.0f} (+Rs {monthly_net_gain_pkr:,.0f}/mo). "
-            f"Set house_a.min_battery_guardrail={recommended_min_batt:.1f}%."
+            f"Set house_a.min_battery_guardrail={recommended_min_batt:.1f}% and digital twin to "
+            f"{daily_production_kwh:.1f} kWh/day production / {daily_consumption_kwh:.1f} kWh/day use."
         )
     else:
         units = max(100.0, monthly_units_kwh)
@@ -595,16 +613,24 @@ def scan_and_audit_bill(
             f"tariff costs Rs. {current_grid_cost_pkr:,.0f} (@ Rs. {WAPDA_TARIFF_PKR:.1f}/kWh) vs "
             f"Rs. {echogrid_projected_cost_pkr:,.0f} via Echo-Grid P2P (@ Rs. {P2P_CLEARING_PKR:.1f}/kWh) "
             f"— saving Rs. {monthly_net_gain_pkr:,.0f}/month. Auto-configured Plaza Shop 4-B max buy "
-            f"price to Rs. {recommended_max_buy:.1f}/kWh."
+            f"price to Rs. {recommended_max_buy:.1f}/kWh and its digital twin to "
+            f"{daily_consumption_kwh:.1f} kWh/day use."
         )
         log_msg = (
             f"Audited {provider} CONSUMER bill ({source_tag}, {units:.0f} kWh peak): "
             f"grid Rs {current_grid_cost_pkr:,.0f} vs Echo-Grid Rs {echogrid_projected_cost_pkr:,.0f} "
-            f"(saves Rs {monthly_net_gain_pkr:,.0f}/mo). Set house_b.max_buy_price_pkr={recommended_max_buy:.1f}."
+            f"(saves Rs {monthly_net_gain_pkr:,.0f}/mo). Set house_b.max_buy_price_pkr={recommended_max_buy:.1f} "
+            f"and digital twin use={daily_consumption_kwh:.1f} kWh/day."
         )
 
     # Step C: Live Firebase Integration (update guardrails + append exactly ONE log)
-    firebase_mgr.update_guardrails(target_house, applied_guardrails)
+    firebase_mgr.update_guardrails(
+        target_house,
+        {
+            **applied_guardrails,
+            "digital_twin_profile": digital_twin_profile,
+        },
+    )
     firebase_mgr.append_log(sim_time, "BILL_AUDITOR", "AUTO_CONFIGURE", log_msg)
 
     response_model = BillAuditResponse(
@@ -631,6 +657,7 @@ def scan_and_audit_bill(
         target_house=target_house,
         applied_guardrails=applied_guardrails,
         analysis_source=analysis_source,
+        digital_twin_profile=digital_twin_profile,
     )
     return response_model.model_dump()
 
