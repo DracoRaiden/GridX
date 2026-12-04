@@ -29,6 +29,9 @@ export type ScenarioType =
   | "MASJID_MODE"
   | "CLEAR";
 
+export const WEATHER_LOCATIONS = ["Swabi", "Peshawar", "Lahore", "Islamabad"] as const;
+export type WeatherLocation = (typeof WEATHER_LOCATIONS)[number];
+
 export type HouseRole = "PROSUMER" | "CONSUMER";
 
 export interface KundaAlert {
@@ -146,6 +149,17 @@ export interface ScenarioResponse {
   status: string;
   active_scenario: string;
   message: string;
+}
+
+export interface WeatherResponse {
+  status: "live" | "unavailable";
+  location: WeatherLocation;
+  cloud_cover_pct: number | null;
+  shortwave_radiation_w_m2: number | null;
+  observed_at: string | null;
+  fetched_at: string | null;
+  source: string;
+  message: string | null;
 }
 
 export interface RecommendedGuardrails {

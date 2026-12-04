@@ -121,6 +121,23 @@ Base URL (local): `http://localhost:8000`
   { "status": "ok", "service": "echogrid-api" }
   ```
 
+### `GET /api/weather?location=Swabi`
+- **Supported locations:** `Swabi` | `Peshawar` | `Lahore` | `Islamabad` (defaults to `Swabi`).
+- **Behavior:** Returns current Open-Meteo cloud cover and shortwave radiation with an explicit `live` or `unavailable` status. No API key is required. Responses are briefly cached.
+- **Response (`200 OK`):**
+  ```json
+  {
+    "status": "live",
+    "location": "Swabi",
+    "cloud_cover_pct": 18.0,
+    "shortwave_radiation_w_m2": 540.0,
+    "observed_at": "2026-06-15T12:00",
+    "fetched_at": "2026-06-15T07:00:00+00:00",
+    "source": "Open-Meteo",
+    "message": null
+  }
+  ```
+
 ### `POST /api/sim/reset`
 - **Request Body:** `{}`
 - **Behavior:** Resets Firebase RTDB to the clean `06:00` baseline.
@@ -136,9 +153,9 @@ Base URL (local): `http://localhost:8000`
 ### `POST /api/sim/tick`
 - **Request Body:**
   ```json
-  { "step_delta": 1 }
+  { "step_delta": 1, "weather_location": "Swabi" }
   ```
-- **Behavior:** Advances simulation by `30` minutes per step, runs `ProsumerAgent`, `ConsumerAgent`, and `GridGuardianAgent`, and writes updated state and logs to Firebase RTDB.
+- **Behavior:** Advances simulation by `30` minutes per step, runs `ProsumerAgent`, `ConsumerAgent`, and `GridGuardianAgent`, and writes updated state and logs to Firebase RTDB. `weather_location` is optional and defaults to `Swabi`; the matching hourly Open-Meteo forecast grounds House 14-A solar before agent decisions and deterministic settlement. If weather or the matching forecast is unavailable, the deterministic profile is retained.
 - **Response (`200 OK`):**
   ```json
   {
@@ -153,9 +170,9 @@ Base URL (local): `http://localhost:8000`
 ### `POST /api/sim/scenario`
 - **Request Body:**
   ```json
-  { "type": "CLOUD_DROP | PEAK_SPIKE | KUNDA_THEFT | MASJID_MODE | CLEAR" }
+  { "type": "CLOUD_DROP | PEAK_SPIKE | KUNDA_THEFT | MASJID_MODE | CLEAR", "weather_location": "Swabi" }
   ```
-- **Behavior:** Injects a live event and triggers immediate agent response in Firebase RTDB.
+- **Behavior:** Injects a live event and triggers immediate agent response in Firebase RTDB. `weather_location` is optional and defaults to `Swabi`.
 - **Response (`200 OK`):**
   ```json
   {

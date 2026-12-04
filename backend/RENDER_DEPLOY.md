@@ -66,6 +66,8 @@ Copy the printed `FIREBASE_SERVICE_ACCOUNT_JSON` and `FIREBASE_DATABASE_URL` val
 
 After saving variables, trigger a deploy and wait for Render to report **Live**.
 
+Live solar-weather grounding uses the public Open-Meteo API and requires no additional key or environment variable. The backend needs outbound HTTPS access to `api.open-meteo.com`; weather responses are cached briefly, and an unavailable provider leaves the deterministic solar profile unchanged.
+
 ---
 
 ## 4. Post-Deploy Verification

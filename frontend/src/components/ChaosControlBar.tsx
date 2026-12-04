@@ -3,9 +3,13 @@
 import { useState } from "react";
 import { CloudSun, Flame, MoonStar, ShieldAlert, Trash2 } from "lucide-react";
 import { triggerScenario } from "@/lib/api";
-import type { ActiveScenario, ScenarioType } from "@/types/grid";
+import type { ActiveScenario, ScenarioType, WeatherLocation } from "@/types/grid";
 
-export default function ChaosControlBar({ active, notify }: { active: ActiveScenario; notify: (message: string, type?: "success" | "error") => void }) {
+export default function ChaosControlBar({ active, notify, weatherLocation }: {
+  active: ActiveScenario;
+  notify: (message: string, type?: "success" | "error") => void;
+  weatherLocation: WeatherLocation;
+}) {
   const [loading, setLoading] = useState<ScenarioType | null>(null);
   const items = [
     { type: "CLOUD_DROP" as const, title: "Cloud Drop", sub: "-60% Solar Yield", icon: CloudSun, cls: "border-sky-400/20 text-sky-300" },
@@ -15,7 +19,7 @@ export default function ChaosControlBar({ active, notify }: { active: ActiveScen
   ];
   const run = async (type: ScenarioType) => {
     setLoading(type);
-    try { const result = await triggerScenario(type); notify(result.message || "Scenario updated"); }
+    try { const result = await triggerScenario(type, weatherLocation); notify(result.message || "Scenario updated"); }
     catch (error) { notify(error instanceof Error ? error.message : "Scenario failed", "error"); }
     finally { setLoading(null); }
   };

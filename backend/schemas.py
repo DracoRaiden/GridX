@@ -17,6 +17,7 @@ TRANSFORMER_CAP_PCT: float = 80.0
 GridStatus = Literal["NORMAL", "WARNING", "CRITICAL", "THROTTLED", "ISOLATED"]
 ActiveScenario = Literal["NONE", "CLOUD_DROP", "PEAK_SPIKE", "KUNDA_THEFT", "MASJID_MODE"]
 ScenarioType = Literal["CLOUD_DROP", "PEAK_SPIKE", "KUNDA_THEFT", "MASJID_MODE", "CLEAR"]
+WeatherLocation = Literal["Swabi", "Peshawar", "Lahore", "Islamabad"]
 
 
 class KundaAlert(BaseModel):
@@ -155,6 +156,7 @@ class SimResetResponse(BaseModel):
 
 class SimTickRequest(BaseModel):
     step_delta: int = Field(default=1, ge=1, le=48)
+    weather_location: WeatherLocation = "Swabi"
 
 
 class SimTickResponse(BaseModel):
@@ -169,12 +171,24 @@ class SimTickResponse(BaseModel):
 
 class ScenarioRequest(BaseModel):
     type: ScenarioType
+    weather_location: WeatherLocation = "Swabi"
 
 
 class ScenarioResponse(BaseModel):
     status: str = "ok"
     active_scenario: str
     message: str
+
+
+class WeatherResponse(BaseModel):
+    status: Literal["live", "unavailable"]
+    location: WeatherLocation
+    cloud_cover_pct: Optional[float] = None
+    shortwave_radiation_w_m2: Optional[float] = None
+    observed_at: Optional[str] = None
+    fetched_at: Optional[str] = None
+    source: str = "Open-Meteo"
+    message: Optional[str] = None
 
 
 class RecommendedGuardrails(BaseModel):

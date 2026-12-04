@@ -6,6 +6,8 @@ import type {
   SimResetResponse,
   SimTickResponse,
   VoiceCommandResponse,
+  WeatherLocation,
+  WeatherResponse,
 } from "@/types/grid";
 
 const API_BASE_URL =
@@ -32,6 +34,12 @@ export function checkHealth(): Promise<HealthResponse> {
   return requestJson<HealthResponse>("/health", { method: "GET" });
 }
 
+export function getCurrentWeather(location: WeatherLocation): Promise<WeatherResponse> {
+  return requestJson<WeatherResponse>(`/api/weather?location=${encodeURIComponent(location)}`, {
+    method: "GET",
+  });
+}
+
 export function resetSim(): Promise<SimResetResponse> {
   return requestJson<SimResetResponse>("/api/sim/reset", {
     method: "POST",
@@ -40,19 +48,19 @@ export function resetSim(): Promise<SimResetResponse> {
   });
 }
 
-export function tickSim(stepDelta = 1): Promise<SimTickResponse> {
+export function tickSim(stepDelta = 1, weatherLocation: WeatherLocation = "Swabi"): Promise<SimTickResponse> {
   return requestJson<SimTickResponse>("/api/sim/tick", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ step_delta: stepDelta }),
+    body: JSON.stringify({ step_delta: stepDelta, weather_location: weatherLocation }),
   });
 }
 
-export function triggerScenario(type: ScenarioType): Promise<ScenarioResponse> {
+export function triggerScenario(type: ScenarioType, weatherLocation: WeatherLocation = "Swabi"): Promise<ScenarioResponse> {
   return requestJson<ScenarioResponse>("/api/sim/scenario", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ type }),
+    body: JSON.stringify({ type, weather_location: weatherLocation }),
   });
 }
 

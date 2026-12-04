@@ -47,8 +47,11 @@ from schemas import (  # noqa: E402
     SimTickRequest,
     SimTickResponse,
     VoiceCommandResponse,
+    WeatherLocation,
+    WeatherResponse,
     build_initial_firebase_state,
 )
+from solar_weather import get_current_weather
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +139,11 @@ def health() -> HealthResponse:
     )
 
 
+@app.get("/api/weather", response_model=WeatherResponse)
+def current_weather(location: WeatherLocation = "Swabi") -> WeatherResponse:
+    return WeatherResponse.model_validate(get_current_weather(location))
+
+
 @app.post("/api/sim/reset", response_model=SimResetResponse, response_model_by_alias=True)
 def sim_reset(_: SimResetRequest = Body(default_factory=SimResetRequest)) -> SimResetResponse:
     with state_lock:
@@ -160,7 +168,11 @@ def sim_reset(_: SimResetRequest = Body(default_factory=SimResetRequest)) -> Sim
 def sim_tick(payload: SimTickRequest = Body(default_factory=SimTickRequest)) -> SimTickResponse:
     with state_lock:
         current_state = firebase_manager.get_state()
-        updated_state, log_events = orchestrator.run_tick(current_state, payload.step_delta)
+        updated_state, log_events = orchestrator.run_tick(
+            current_state,
+            payload.step_delta,
+            weather_location=payload.weather_location,
+        )
         firebase_manager.update_state(updated_state)
 
         logs_added = []
@@ -186,7 +198,11 @@ def sim_tick(payload: SimTickRequest = Body(default_factory=SimTickRequest)) -> 
 def sim_scenario(payload: ScenarioRequest) -> ScenarioResponse:
     with state_lock:
         current_state = firebase_manager.get_state()
-        updated_state, log_events = orchestrator.run_scenario(current_state, payload.type)
+        updated_state, log_events = orchestrator.run_scenario(
+            current_state,
+            payload.type,
+            weather_location=payload.weather_location,
+        )
         firebase_manager.update_state(updated_state)
 
         for event in log_events:

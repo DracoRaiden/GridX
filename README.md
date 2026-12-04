@@ -54,6 +54,10 @@ uvicorn main:app --reload --host 0.0.0.0 --port 8000
 
 Health check: `GET http://localhost:8000/health`
 
+### Live weather grounding
+
+The backend fetches current cloud cover and shortwave solar radiation plus an hourly forecast from Open-Meteo (no API key required) for Swabi, Peshawar, Lahore, or Islamabad. `GET /api/weather?location=Swabi` reports current conditions and their live/unavailable status. Simulation tick and scenario requests accept the same optional `weather_location` field; the hourly forecast matching the simulated timestamp is applied before prosumer decisions and deterministic settlement. Nighttime measurements are never used as daytime irradiance. If the provider or matching forecast is unavailable, the original generated solar profile is retained and the agent logs identify the fallback.
+
 ### 2. Frontend (Next.js on port `3000`)
 
 ```bash

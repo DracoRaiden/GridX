@@ -24,8 +24,26 @@ show an error notification but the pages remain usable.
 - The landing page offers instant Society Admin and Resident entry. The admin
   opens the Sector C neighborhood map; the resident opens House 14-A.
 - The dashboard sidebar switches among Microgrid Overview, Society Nodes &
-  Devices, Agent Ops & O&M, and Bill Audit & Urdu AI without unmounting the
-  simulation controls or Firebase listeners.
+  Devices, Agent Ops & O&M, Bill Audit & Urdu AI, Day Simulation, and Help &
+  Walkthrough without unmounting Firebase listeners.
+- The Resident role opens a household-focused panel and hides society-wide
+  node and grid-operations controls. The Society Admin role can inspect shared
+  nodes and grid health.
+- The neighborhood map only lists nodes considered online (live Firebase
+  contract nodes while connected, plus explicitly simulated peer nodes). The
+  operator directory retains last-available contract readings during a
+  disconnect; its daily energy figures are labeled projections, not meter
+  totals.
+- Day Simulation is a local, editable 48-step (24-hour) illustration. Enter
+  system size and daily production/consumption, use sample values, or import a
+  bill estimate. It shows a transaction ledger and compares the modeled outcome
+  with the normal net-metering baseline using the rates in the UI. Estimated
+  neighborhood availability and daily profiles are assumptions, not live
+  telemetry or guaranteed savings. Negative modeled outcomes fall back to the
+  baseline display; this frontend does not send an operations alert.
+- Help & Walkthrough explains each dashboard panel and the resident/operator
+  distinction in plain language. The text voice box answers common demo-help
+  questions locally; commands and audio still require the API.
 - The overview supports light/dark themes, house/neighborhood zoom, and
   inspect-and-zoom from the node directory. House 14-A, Plaza Shop 4-B, and
   Jamia Masjid are live contract nodes. The three additional houses are
@@ -92,3 +110,21 @@ voice-command endpoints. In the current backend, the bill-scan and
 voice-command routes return demo/stub responses rather than invoking a real VLM
 or speech/agent provider. Those backend integrations and their API credentials
 must be configured server-side before those features are production-ready.
+
+## Walk through the interactive demo
+
+1. Open **Day Simulation Demo** from the dashboard sidebar or the landing page.
+2. Keep the sample household values or edit system size, daily solar
+   production, and daily consumption. Bill import derives daily estimates from
+   the bill's monthly totals divided by 30; check the resulting values.
+3. Select **Run day simulation**. The timeline advances through 48 half-hour
+   steps; pause, resume, or reset at any time.
+4. Review the simulated trade ledger and, after all steps finish, compare the
+   baseline with the modeled trade outcome and its stated fee split.
+5. Use **Help & Walkthrough** for a plain-language description of each panel,
+   pricing assumptions, role access, and demo limitations.
+
+The day simulation is isolated from live simulation reset/tick controls and
+does not write to Firebase or execute actual energy trades. A real negative-
+outcome escalation, verified meter-based accounting, or physical grid control
+requires backend and operations integrations that are not part of this demo.

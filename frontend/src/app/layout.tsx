@@ -6,7 +6,7 @@ const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
 const jetbrains = JetBrains_Mono({ variable: "--font-jetbrains", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Echo-Grid | Autonomous P2P Society Microgrid",
+  title: "Echo-GRID: Power, Shared Locally",
   description:
     "Private Society Agentic P2P Energy Trading Digital Twin powered by Gemini and Firebase.",
 };
