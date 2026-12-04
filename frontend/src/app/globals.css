@@ -80,12 +80,20 @@
 }
 
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
+html {
+  scroll-behavior: smooth;
+  overflow-x: clip;
+  -webkit-text-size-adjust: 100%;
+}
 body {
   margin: 0;
+  overflow-x: clip;
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+}
+button, a, input, select {
+  touch-action: manipulation;
 }
 .font-mono { font-family: var(--font-jetbrains), ui-monospace, monospace; }
 .flow-dash { stroke-dasharray: 8 10; animation: flowDash .9s linear infinite; }
@@ -133,17 +141,12 @@ body {
 .solis-accent { color: #f97316; }
 .solis-tooltip { color: var(--solis-muted); }
 
-@media (max-width: 640px) {
-  .solis-sidebar-shell:not([data-collapsed="true"]) { width: 68px; }
-  .solis-sidebar-shell:not([data-collapsed="true"]) > a:first-child > span:last-child,
-  .solis-sidebar-shell:not([data-collapsed="true"]) nav > p,
-  .solis-sidebar-shell:not([data-collapsed="true"]) nav button > span,
-  .solis-sidebar-shell:not([data-collapsed="true"]) > div:last-child a > span,
-  .solis-sidebar-shell:not([data-collapsed="true"]) > div:last-child button > span { display: none; }
-  .solis-sidebar-shell:not([data-collapsed="true"]) nav button,
-  .solis-sidebar-shell:not([data-collapsed="true"]) > div:last-child a,
-  .solis-sidebar-shell:not([data-collapsed="true"]) > div:last-child button { justify-content: center; }
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
+
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
 * { scrollbar-width: thin; scrollbar-color: #334155 #0f172a; }
 *::-webkit-scrollbar { width: 8px; height: 8px; }

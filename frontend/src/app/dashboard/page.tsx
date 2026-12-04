@@ -99,6 +99,7 @@ export default function DashboardPage() {
   const [digitalTwinProfile, setDigitalTwinProfile] = useState<DigitalTwinProfile | null>(null);
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [billOpen, setBillOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [clockNow, setClockNow] = useState<Date>(STATIC_FALLBACK_NOW);
   const [clockHydrated, setClockHydrated] = useState(false);
@@ -501,12 +502,15 @@ export default function DashboardPage() {
   })() : null;
 
   return (
-    <div data-theme={theme} className="solis-app flex">
+    <div data-theme={theme} className="solis-app flex min-h-screen w-full overflow-x-clip">
       <SolisSidebar
         active={view}
         onNavigate={goToView}
         role={role}
         residentName={residentIdentity.isFromBill ? residentDisplayName : undefined}
+        mobileOpen={mobileMenuOpen}
+        onMobileOpen={() => setMobileMenuOpen(true)}
+        onMobileClose={() => setMobileMenuOpen(false)}
       />
       <div className="min-w-0 flex-1">
         <TopControlBar
@@ -515,8 +519,9 @@ export default function DashboardPage() {
           title={dashboardTitle}
           theme={theme}
           onThemeToggle={() => setTheme(value => value === "dark" ? "light" : "dark")}
+          onMenuOpen={() => setMobileMenuOpen(true)}
         />
-        <main className="mx-auto max-w-[1720px] space-y-4 p-4 lg:p-5">
+        <main className="mx-auto max-w-[1720px] space-y-4 p-3 pb-24 sm:p-4 sm:pb-24 md:pb-5 lg:p-5">
           {/* DASHBOARD: Residential User (House + Refresh -> Current Usage w/ Date & Period -> Chart Analysis -> Quick Actions -> Bill Sync) */}
           {isResident && view === "overview" && (
             <div className="space-y-4">
@@ -542,28 +547,28 @@ export default function DashboardPage() {
               />
 
               {/* 2. Current Usage Tab: Date / Date-Range Picker + Day / Week / Month Selector */}
-              <section className="solis-card p-4 sm:p-5">
+              <section className="solis-card p-3.5 sm:p-5">
                 <div
-                  className="flex flex-wrap items-center justify-between gap-3 border-b pb-3.5"
+                  className="flex flex-col gap-3 border-b pb-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
                   style={{ borderColor: "var(--solis-border)" }}
                 >
                   {/* Control 1: Date / Date Range Picker */}
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                     <button
                       type="button"
                       onClick={() => handleStepDate(-1)}
                       aria-label={`Previous ${usageGranularity}`}
-                      className="grid h-9 w-9 cursor-pointer place-items-center rounded-xl border solis-muted transition hover:border-orange-500/50 hover:text-orange-400"
+                      className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-xl border solis-muted transition hover:border-orange-500/50 hover:text-orange-400"
                       style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
                     >
                       <ChevronLeft className="h-4 w-4" />
                     </button>
 
                     <div
-                      className="flex flex-wrap items-center gap-2 rounded-xl border px-3 py-1.5"
+                      className="flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border px-2.5 py-1.5 sm:flex-none sm:px-3"
                       style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
                     >
-                      <Calendar className="h-3.5 w-3.5 text-orange-400" />
+                      <Calendar className="h-3.5 w-3.5 shrink-0 text-orange-400" />
                       {usageGranularity === "day" && (
                         <input
                           type="date"
@@ -573,11 +578,11 @@ export default function DashboardPage() {
                             if (event.target.value) setSelectedDate(event.target.value);
                           }}
                           aria-label="Choose date"
-                          className="cursor-pointer bg-transparent font-mono text-xs font-semibold outline-none"
+                          className="min-w-0 cursor-pointer bg-transparent font-mono text-xs font-semibold outline-none"
                         />
                       )}
                       {usageGranularity === "week" && (
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex flex-wrap items-center justify-center gap-1.5">
                           <input
                             type="date"
                             value={rangeStart}
@@ -586,7 +591,7 @@ export default function DashboardPage() {
                               if (event.target.value) setRangeStart(event.target.value);
                             }}
                             aria-label="Choose start date"
-                            className="cursor-pointer bg-transparent font-mono text-xs font-semibold outline-none"
+                            className="w-[118px] cursor-pointer bg-transparent font-mono text-[11px] font-semibold outline-none sm:w-auto sm:text-xs"
                           />
                           <span className="text-xs solis-muted">–</span>
                           <input
@@ -598,7 +603,7 @@ export default function DashboardPage() {
                               if (event.target.value) setRangeEnd(event.target.value);
                             }}
                             aria-label="Choose end date"
-                            className="cursor-pointer bg-transparent font-mono text-xs font-semibold outline-none"
+                            className="w-[118px] cursor-pointer bg-transparent font-mono text-[11px] font-semibold outline-none sm:w-auto sm:text-xs"
                           />
                         </div>
                       )}
@@ -611,7 +616,7 @@ export default function DashboardPage() {
                             if (event.target.value) setSelectedMonth(event.target.value);
                           }}
                           aria-label="Choose month"
-                          className="cursor-pointer bg-transparent font-mono text-xs font-semibold outline-none"
+                          className="min-w-0 cursor-pointer bg-transparent font-mono text-xs font-semibold outline-none"
                         />
                       )}
                     </div>
@@ -621,7 +626,7 @@ export default function DashboardPage() {
                       onClick={() => handleStepDate(1)}
                       disabled={!canStepForward}
                       aria-label={`Next ${usageGranularity}`}
-                      className="grid h-9 w-9 cursor-pointer place-items-center rounded-xl border solis-muted transition hover:border-orange-500/50 hover:text-orange-400 disabled:cursor-not-allowed disabled:opacity-40"
+                      className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-xl border solis-muted transition hover:border-orange-500/50 hover:text-orange-400 disabled:cursor-not-allowed disabled:opacity-40"
                       style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
                     >
                       <ChevronRight className="h-4 w-4" />
@@ -640,7 +645,7 @@ export default function DashboardPage() {
 
                   {/* Control 2: Day / Week / Month Selector */}
                   <div
-                    className="inline-flex items-center rounded-xl border p-1"
+                    className="grid w-full grid-cols-3 items-center rounded-xl border p-1 sm:inline-flex sm:w-auto"
                     style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
                     role="group"
                     aria-label="Usage timeframe granularity"
@@ -656,7 +661,7 @@ export default function DashboardPage() {
                         key={id}
                         type="button"
                         onClick={() => setUsageGranularity(id)}
-                        className={`cursor-pointer rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+                        className={`cursor-pointer rounded-lg px-3.5 py-2 text-xs font-bold transition sm:py-1.5 ${
                           usageGranularity === id
                             ? "bg-orange-500 text-white shadow-sm"
                             : "solis-muted hover:text-[var(--solis-text)]"
@@ -669,7 +674,7 @@ export default function DashboardPage() {
                 </div>
 
                 {/* Usage Stat Cards under the Date & Granularity Controls */}
-                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+                <div className="mt-3.5 grid grid-cols-2 gap-2.5 sm:mt-4 sm:grid-cols-3 sm:gap-3 xl:grid-cols-6">
                   {[
                     {
                       label: `${yieldPeriodPrefix} Yield`,
@@ -738,20 +743,20 @@ export default function DashboardPage() {
                 <button
                   type="button"
                   onClick={() => goToView("simulator")}
-                  className="solis-card group flex w-full cursor-pointer items-center justify-between gap-4 p-4 text-left transition hover:border-orange-500/50"
+                  className="solis-card group flex w-full cursor-pointer flex-col justify-between gap-3 p-4 text-left transition hover:border-orange-500/50 sm:flex-row sm:items-center sm:gap-4"
                 >
-                  <div className="flex items-center gap-3.5">
+                  <div className="flex items-center gap-3">
                     <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-orange-500/15 text-orange-400 transition group-hover:scale-105">
                       <Play className="h-5 w-5" />
                     </span>
-                    <div>
+                    <div className="min-w-0">
                       <b className="block text-sm font-bold">Try it Yourself</b>
-                      <span className="mt-0.5 block text-[11px] solis-muted">
+                      <span className="mt-0.5 block text-[11px] leading-4 solis-muted">
                         Run a 24-hour energy day simulation and configure your household AI guardrails.
                       </span>
                     </div>
                   </div>
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-orange-500 px-3 py-2 text-[10px] font-bold text-white transition group-hover:bg-orange-400">
+                  <span className="inline-flex w-full shrink-0 items-center justify-center gap-1 rounded-lg bg-orange-500 px-3 py-2 text-[11px] font-bold text-white transition group-hover:bg-orange-400 sm:w-auto sm:text-[10px]">
                     <span>Launch</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </span>
@@ -760,20 +765,20 @@ export default function DashboardPage() {
                 <button
                   type="button"
                   onClick={() => goToView("assistant")}
-                  className="solis-card group flex w-full cursor-pointer items-center justify-between gap-4 p-4 text-left transition hover:border-emerald-500/50"
+                  className="solis-card group flex w-full cursor-pointer flex-col justify-between gap-3 p-4 text-left transition hover:border-emerald-500/50 sm:flex-row sm:items-center sm:gap-4"
                 >
-                  <div className="flex items-center gap-3.5">
+                  <div className="flex items-center gap-3">
                     <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-emerald-500/15 text-emerald-400 transition group-hover:scale-105">
                       <Mic className="h-5 w-5" />
                     </span>
-                    <div>
+                    <div className="min-w-0">
                       <b className="block text-sm font-bold">Talk to Assistant</b>
-                      <span className="mt-0.5 block text-[11px] solis-muted">
+                      <span className="mt-0.5 block text-[11px] leading-4 solis-muted">
                         Live Urdu &amp; English voice call to ask about your energy usage or update settings.
                       </span>
                     </div>
                   </div>
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-[10px] font-bold text-emerald-400 transition group-hover:bg-emerald-500/25">
+                  <span className="inline-flex w-full shrink-0 items-center justify-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-[11px] font-bold text-emerald-400 transition group-hover:bg-emerald-500/25 sm:w-auto sm:text-[10px]">
                     <span>Start Call</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </span>
@@ -783,16 +788,16 @@ export default function DashboardPage() {
               {/* 5. Bill Sync Details Under Quick Actions */}
               {syncedBillBanner || (
                 <section
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed p-4"
+                  className="flex flex-col justify-between gap-3 rounded-2xl border border-dashed p-4 sm:flex-row sm:items-center"
                   style={{ borderColor: "var(--solis-border)", background: "var(--solis-panel)" }}
                 >
                   <div className="flex items-center gap-3">
-                    <span className="grid h-10 w-10 place-items-center rounded-xl bg-orange-500/10 text-orange-500">
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-orange-500/10 text-orange-500">
                       <ScanLine className="h-5 w-5" />
                     </span>
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-xs font-bold">No Electricity Bill Synced Yet</p>
-                      <p className="mt-0.5 text-[10px] solis-muted">
+                      <p className="mt-0.5 text-[10px] leading-4 solis-muted">
                         Scan your PESCO or LESCO bill and click Sync Bill to Dashboard to personalize your home name and view your monthly tariff &amp; savings breakdown here.
                       </p>
                     </div>
@@ -800,7 +805,7 @@ export default function DashboardPage() {
                   <button
                     type="button"
                     onClick={() => setBillOpen(true)}
-                    className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-orange-500 px-4 py-2 text-xs font-bold text-white transition hover:bg-orange-400"
+                    className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-orange-400 sm:w-auto sm:py-2"
                   >
                     <ScanLine className="h-3.5 w-3.5" />Scan &amp; Sync Bill
                   </button>
@@ -817,7 +822,7 @@ export default function DashboardPage() {
                 houses={realtime.houses}
                 metrics={realtime.societyMetrics}
               />
-              <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <section className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
                 {[
                   { label: "Prosumers", count: nodes.filter(node => node.kind === "prosumer").length, icon: Zap, color: "text-orange-500" },
                   { label: "Consumers", count: nodes.filter(node => node.kind === "consumer").length, icon: House, color: "text-cyan-500" },

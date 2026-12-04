@@ -30,7 +30,7 @@ export default function ChaosControlBar({ active, notify, weatherLocation }: {
           <Icon className={`h-4 w-4 shrink-0 ${loading === type ? "animate-spin" : ""}`} /><div><p className="text-xs font-bold">{title}</p><p className="text-[9px] solis-muted">{sub}</p></div>
         </button>
       ))}
-      <button onClick={() => run("CLEAR")} disabled={loading !== null} className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold solis-muted hover:border-orange-500/40 hover:text-orange-500`} style={{ background: "var(--solis-panel)", borderColor: active === "NONE" ? "#f97316" : "var(--solis-border)" }}><Trash2 className="h-4 w-4" />Clear Scenario</button>
+      <button type="button" onClick={() => run("CLEAR")} disabled={loading !== null} className={`col-span-2 flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold solis-muted hover:border-orange-500/40 hover:text-orange-500 xl:col-span-1`} style={{ background: "var(--solis-panel)", borderColor: active === "NONE" ? "#f97316" : "var(--solis-border)" }}><Trash2 className="h-4 w-4" />Clear Scenario</button>
     </div>
   );
 }

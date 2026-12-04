@@ -124,7 +124,7 @@ export default function WeatherPill({ weather, notify }: Props) {
               {activeWeather.temperature_c.toFixed(1)}°C
             </span>
             <span
-              className={`flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[8px] font-bold tracking-wide ${
+              className={`hidden items-center gap-1 rounded-full px-1.5 py-0.5 text-[8px] font-bold tracking-wide sm:flex ${
                 isLiveMode
                   ? "bg-emerald-500/15 text-emerald-500"
                   : "bg-amber-500/15 text-amber-500"
@@ -139,7 +139,7 @@ export default function WeatherPill({ weather, notify }: Props) {
             </span>
           </>
         ) : (
-          <span className="font-medium solis-muted">Swabi · Weather Ready</span>
+          <span className="font-medium solis-muted">Swabi</span>
         )}
         <ChevronDown
           className={`h-3 w-3 shrink-0 solis-muted transition-transform ${open ? "rotate-180" : ""}`}
@@ -150,7 +150,7 @@ export default function WeatherPill({ weather, notify }: Props) {
         <div
           role="dialog"
           aria-label="Live weather location controls"
-          className="solis-panel absolute left-0 top-11 z-50 w-64 rounded-xl border p-3 shadow-xl sm:left-auto sm:right-0"
+          className="solis-panel fixed left-3 right-3 top-16 z-50 rounded-xl border p-3 shadow-xl sm:absolute sm:left-auto sm:right-0 sm:top-11 sm:w-64"
           style={{ borderColor: "var(--solis-border)" }}
         >
           <div className="flex items-center justify-between gap-2 pb-2">

@@ -176,10 +176,9 @@ export default function ChartAnalysisPanel({
 
   const zeroY = kwMin < 0 && kwMax > 0 ? yForKw(0) : null;
 
-  const handlePointerMove = (event: React.MouseEvent<SVGSVGElement>) => {
-    if (!points.length) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    const svgX = ((event.clientX - rect.left) / rect.width) * SVG_W;
+  const inspectAtClientX = (clientX: number, rect: DOMRect) => {
+    if (!points.length || rect.width <= 0) return;
+    const svgX = ((clientX - rect.left) / rect.width) * SVG_W;
     const ratio = (svgX - PAD_L) / PLOT_W;
     if (ratio < -0.02 || ratio > 1.02) {
       setHoverIndex(null);
@@ -195,6 +194,16 @@ export default function ChartAnalysisPanel({
       }
     }
     setHoverIndex(bestIdx);
+  };
+
+  const handlePointerMove = (event: React.MouseEvent<SVGSVGElement>) => {
+    inspectAtClientX(event.clientX, event.currentTarget.getBoundingClientRect());
+  };
+
+  const handleTouchInspect = (event: React.TouchEvent<SVGSVGElement>) => {
+    const touch = event.touches[0];
+    if (!touch) return;
+    inspectAtClientX(touch.clientX, event.currentTarget.getBoundingClientRect());
   };
 
   return (
@@ -284,22 +293,50 @@ export default function ChartAnalysisPanel({
         </div>
 
         <span className="text-[10px] solis-muted">
-          Hover chart to inspect values • Click legend items to toggle lines
+          <span className="hidden sm:inline">Hover chart to inspect values • Click legend items to toggle lines</span>
+          <span className="sm:hidden">Tap chart to inspect • Swipe horizontally if needed</span>
         </span>
       </div>
 
+      {/* Mobile Inline Inspection Strip (prevents tooltip clipping on small screens) */}
+      {activePoint && (
+        <div
+          className="mt-3 rounded-xl border p-2.5 sm:hidden"
+          style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
+        >
+          <p className="font-mono text-[10px] font-bold">{activePoint.fullLabel}</p>
+          <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1">
+            {SERIES_CONFIG.filter((s) => visible[s.key]).map((series) => (
+              <div key={`m-${series.key}`} className="flex items-center justify-between gap-1 text-[10px]">
+                <span className="flex items-center gap-1 solis-muted">
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: series.color }} />
+                  {series.label}
+                </span>
+                <span className="font-mono font-bold" style={{ color: series.color }}>
+                  {series.unit === "%"
+                    ? `${activePoint[series.key].toFixed(0)}%`
+                    : `${activePoint[series.key].toFixed(2)} kW`}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Multi-Series SVG Line Chart */}
       <div
-        className="relative mt-4 overflow-hidden rounded-xl border p-2 sm:p-3"
+        className="relative mt-3 overflow-x-auto rounded-xl border p-2 sm:mt-4 sm:p-3"
         style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
       >
         <svg
           viewBox={`0 0 ${SVG_W} ${SVG_H}`}
-          className="h-auto w-full select-none"
+          className="h-auto min-w-[540px] w-full select-none sm:min-w-0"
           role="img"
           aria-label={`Chart Analysis line graph for ${houseName} showing PV, GRID, Battery, SOC, and Total Load`}
           onMouseMove={handlePointerMove}
           onMouseLeave={() => setHoverIndex(null)}
+          onTouchStart={handleTouchInspect}
+          onTouchMove={handleTouchInspect}
         >
           <defs>
             <linearGradient id="chart-pv-fill" x1="0" y1="0" x2="0" y2="1">
@@ -576,10 +613,10 @@ export default function ChartAnalysisPanel({
           )}
         </svg>
 
-        {/* Floating Tooltip Card on Hover */}
+        {/* Floating Tooltip Card on Desktop Hover */}
         {activePoint && (
           <div
-            className="pointer-events-none absolute top-3 z-20 min-w-[205px] rounded-xl border p-3 shadow-xl backdrop-blur-md"
+            className="pointer-events-none absolute top-3 z-20 hidden min-w-[205px] rounded-xl border p-3 shadow-xl backdrop-blur-md sm:block"
             style={{
               left:
                 activePoint.xRatio > 0.62

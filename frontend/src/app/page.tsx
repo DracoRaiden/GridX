@@ -61,31 +61,39 @@ export default function HomePage() {
       <section className={`landing-hero relative overflow-hidden bg-[#111315] transition-colors duration-1000 ${mode}`}>
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_15%_25%,rgba(249,115,22,0.12),transparent_48%),radial-gradient(ellipse_at_85%_75%,rgba(16,185,129,0.1),transparent_45%)]" />
 
-        <header className="relative z-10 mx-auto flex max-w-[1600px] items-center justify-between px-5 py-5 lg:px-10">
+        <header className="relative z-10 mx-auto flex max-w-[1600px] items-center justify-between gap-2 px-4 py-4 sm:px-5 sm:py-5 lg:px-10">
           <Link href="/" className="cursor-pointer transition hover:opacity-90" aria-label="Echo-GRID Home">
             <Logo />
           </Link>
           <nav className="hidden items-center gap-2 md:flex"><a href="#problem" className="rounded-full border border-white/15 bg-slate-950/40 px-4 py-2 text-xs text-white/85 backdrop-blur hover:border-orange-400/60">The Problem</a><a href="#economics" className="rounded-full border border-white/15 bg-slate-950/40 px-4 py-2 text-xs text-white/85 backdrop-blur hover:border-orange-400/60">Unit Economics</a><a href="#agents" className="rounded-full border border-white/15 bg-slate-950/40 px-4 py-2 text-xs text-white/85 backdrop-blur hover:border-orange-400/60">Agent Architecture</a><Link href="/demo" className="cursor-pointer rounded-full bg-orange-500 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-orange-950/30 transition hover:bg-orange-400">Live Demo <ArrowRight className="ml-1 inline h-3.5 w-3.5" /></Link></nav>
-          <Link href="/demo" className="cursor-pointer rounded-full bg-orange-500 px-4 py-2 text-xs font-bold text-white md:hidden">Live Demo</Link>
+          <Link href="/demo" className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-orange-500 px-3.5 py-2 text-xs font-bold text-white md:hidden"><span>Live Demo</span><ArrowRight className="h-3.5 w-3.5" /></Link>
         </header>
 
+        {/* Mobile Quick Section Pills */}
+        <nav aria-label="Page sections" className="no-scrollbar relative z-10 flex gap-2 overflow-x-auto px-4 pb-2 md:hidden">
+          <a href="#problem" className="shrink-0 rounded-full border border-white/15 bg-slate-950/50 px-3 py-1.5 text-[11px] text-white/85">The Problem</a>
+          <a href="#economics" className="shrink-0 rounded-full border border-white/15 bg-slate-950/50 px-3 py-1.5 text-[11px] text-white/85">Unit Economics</a>
+          <a href="#market" className="shrink-0 rounded-full border border-white/15 bg-slate-950/50 px-3 py-1.5 text-[11px] text-white/85">Feasibility</a>
+          <a href="#agents" className="shrink-0 rounded-full border border-white/15 bg-slate-950/50 px-3 py-1.5 text-[11px] text-white/85">Agents</a>
+        </nav>
+
         {/* Split Hero: Left Half Text + CTA, Right Half Compact Solar Villa Visual */}
-        <div className="relative z-10 mx-auto grid max-w-[1600px] items-center gap-10 px-5 pb-16 pt-8 lg:min-h-[calc(100vh-88px)] lg:grid-cols-2 lg:gap-12 lg:px-10 lg:py-12">
+        <div className="relative z-10 mx-auto grid max-w-[1600px] items-center gap-8 px-4 pb-12 pt-5 sm:gap-10 sm:px-5 sm:pb-16 sm:pt-8 lg:min-h-[calc(100vh-88px)] lg:grid-cols-2 lg:gap-12 lg:px-10 lg:py-12">
           <div className="max-w-2xl">
-            <p className="mb-5 inline-flex items-center gap-2 rounded-full border border-orange-300/30 bg-orange-500/10 px-3 py-1.5 text-[10px] font-semibold tracking-wide text-orange-200"><span className="h-1.5 w-1.5 rounded-full bg-orange-400" />SOLAR POWER, SHARED LOCALLY • PRIVATE SOCIETY MICROGRIDS</p>
-            <h1 className="text-4xl font-black leading-[1.06] tracking-tight text-white sm:text-5xl xl:text-6xl">Echo-GRID: <span className="text-orange-400">Power, Shared Locally.</span></h1>
-            <p className="mt-6 max-w-xl text-sm leading-7 text-slate-300 sm:text-base">Your rooftop makes the power. Your neighborhood can put it to work. In our demo assumptions, grid export earns <b className="text-amber-300">Rs. 11/kWh</b>, peak grid energy costs <b className="text-rose-300">Rs. 65/kWh</b>, and a local trade clears at <b className="text-emerald-300">Rs. 40/kWh</b>—with every fee and safety check in view.</p>
-            <div className="mt-8 flex flex-wrap gap-3">
-              <Link href="/demo" className="inline-flex cursor-pointer items-center rounded-xl bg-orange-500 px-6 py-3.5 text-sm font-bold text-white shadow-xl shadow-orange-950/40 transition hover:bg-orange-400">
+            <p className="mb-4 inline-flex items-center gap-2 rounded-full border border-orange-300/30 bg-orange-500/10 px-3 py-1.5 text-[9px] font-semibold tracking-wide text-orange-200 sm:mb-5 sm:text-[10px]"><span className="h-1.5 w-1.5 shrink-0 rounded-full bg-orange-400" />SOLAR POWER, SHARED LOCALLY • PRIVATE SOCIETY MICROGRIDS</p>
+            <h1 className="text-3xl font-black leading-[1.08] tracking-tight text-white sm:text-5xl xl:text-6xl">Echo-GRID: <span className="text-orange-400">Power, Shared Locally.</span></h1>
+            <p className="mt-4 max-w-xl text-sm leading-7 text-slate-300 sm:mt-6 sm:text-base">Your rooftop makes the power. Your neighborhood can put it to work. In our demo assumptions, grid export earns <b className="text-amber-300">Rs. 11/kWh</b>, peak grid energy costs <b className="text-rose-300">Rs. 65/kWh</b>, and a local trade clears at <b className="text-emerald-300">Rs. 40/kWh</b>—with every fee and safety check in view.</p>
+            <div className="mt-6 flex flex-wrap gap-3 sm:mt-8">
+              <Link href="/demo" className="inline-flex w-full cursor-pointer items-center justify-center rounded-xl bg-orange-500 px-6 py-3.5 text-sm font-bold text-white shadow-xl shadow-orange-950/40 transition hover:bg-orange-400 sm:w-auto">
                 Live Demo <ArrowRight className="ml-2 inline h-4 w-4" />
               </Link>
             </div>
           </div>
 
-          <div className="relative h-[340px] w-full overflow-hidden rounded-3xl border border-white/15 bg-slate-950 shadow-[0_24px_80px_rgba(0,0,0,0.55)] sm:h-[420px] lg:h-[500px]">
+          <div className="relative h-[280px] w-full overflow-hidden rounded-2xl border border-white/15 bg-slate-950 shadow-[0_24px_80px_rgba(0,0,0,0.55)] sm:h-[400px] sm:rounded-3xl lg:h-[500px]">
             <SolarVillaScene mode={mode} />
-            <div className="absolute bottom-4 left-4 z-20 flex items-center gap-1 rounded-full border border-white/20 bg-slate-950/65 p-1 backdrop-blur">
-              {(["day", "sunset", "night"] as SceneMode[]).map(item => <button type="button" key={item} onClick={() => setManualMode(item)} className={`cursor-pointer rounded-full px-3 py-1.5 text-[9px] font-semibold capitalize ${mode === item ? "bg-orange-500 text-white" : "text-white/75 hover:text-white"}`}>{item}</button>)}
+            <div className="absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-1 rounded-full border border-white/20 bg-slate-950/70 p-1 backdrop-blur sm:bottom-4 sm:left-4">
+              {(["day", "sunset", "night"] as SceneMode[]).map(item => <button type="button" key={item} onClick={() => setManualMode(item)} className={`cursor-pointer rounded-full px-2.5 py-1.5 text-[9px] font-semibold capitalize sm:px-3 ${mode === item ? "bg-orange-500 text-white" : "text-white/75 hover:text-white"}`}>{item}</button>)}
               <button type="button" onClick={() => setManualMode(null)} title="Resume automatic lighting cycle" className={`cursor-pointer rounded-full px-2.5 py-1.5 text-[9px] ${manualMode ? "text-white/60" : "bg-white/15 text-white"}`}>Auto 12s</button>
             </div>
           </div>
@@ -100,9 +108,9 @@ export default function HomePage() {
             <h2 className="mt-5 max-w-xl text-3xl font-black leading-tight sm:text-4xl">Your solar has a neighbor.<br /><span className="text-emerald-400">Let the energy meet.</span></h2>
             <p className="mt-4 max-w-xl text-sm leading-7 text-slate-300/75">A home can export surplus for a modest credit while another home nearby buys grid power at a higher modeled rate. Echo-Grid makes that mismatch visible—and explores a safer way to coordinate local energy.</p>
             <div className="mt-7 grid max-w-xl grid-cols-[1fr_auto_1fr] items-stretch gap-2 sm:gap-3">
-              <article className="rounded-2xl border border-amber-300/15 bg-amber-300/[.06] p-3 sm:p-4"><div className="flex items-center gap-2 text-amber-300"><Sun className="h-4 w-4" /><span className="text-[9px] font-bold uppercase tracking-wider">Export credit</span></div><p className="mt-3 font-mono text-2xl font-black text-white sm:text-3xl">Rs. 11<span className="ml-1 text-[10px] font-medium text-slate-400">/kWh</span></p><p className="mt-1 text-[9px] text-slate-400">Example demo rate</p></article>
-              <div className="grid place-items-center text-emerald-300"><ArrowRight className="h-5 w-5" /></div>
-              <article className="rounded-2xl border border-rose-300/15 bg-rose-300/[.06] p-3 sm:p-4"><div className="flex items-center gap-2 text-rose-300"><Zap className="h-4 w-4" /><span className="text-[9px] font-bold uppercase tracking-wider">Grid energy</span></div><p className="mt-3 font-mono text-2xl font-black text-white sm:text-3xl">Rs. 65<span className="ml-1 text-[10px] font-medium text-slate-400">/kWh</span></p><p className="mt-1 text-[9px] text-slate-400">Example peak assumption</p></article>
+              <article className="rounded-2xl border border-amber-300/15 bg-amber-300/[.06] p-3 sm:p-4"><div className="flex items-center gap-1.5 text-amber-300"><Sun className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" /><span className="text-[8px] font-bold uppercase tracking-wider sm:text-[9px]">Export credit</span></div><p className="mt-2.5 font-mono text-xl font-black text-white sm:mt-3 sm:text-3xl">Rs. 11<span className="ml-1 text-[9px] font-medium text-slate-400 sm:text-[10px]">/kWh</span></p><p className="mt-1 text-[9px] text-slate-400">Example demo rate</p></article>
+              <div className="grid place-items-center text-emerald-300"><ArrowRight className="h-4 w-4 sm:h-5 sm:w-5" /></div>
+              <article className="rounded-2xl border border-rose-300/15 bg-rose-300/[.06] p-3 sm:p-4"><div className="flex items-center gap-1.5 text-rose-300"><Zap className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" /><span className="text-[8px] font-bold uppercase tracking-wider sm:text-[9px]">Grid energy</span></div><p className="mt-2.5 font-mono text-xl font-black text-white sm:mt-3 sm:text-3xl">Rs. 65<span className="ml-1 text-[9px] font-medium text-slate-400 sm:text-[10px]">/kWh</span></p><p className="mt-1 text-[9px] text-slate-400">Example peak rate</p></article>
             </div>
             <p className="mt-3 text-[9px] text-slate-500">Illustrative contract assumptions only—not a current tariff quote or a guaranteed saving.</p>
           </div>
@@ -124,7 +132,21 @@ export default function HomePage() {
         <div className="grid overflow-hidden rounded-2xl border sm:grid-cols-3" style={{ borderColor: "var(--solis-border)" }}>
           {[["Export to Grid","Rs. 11","/kWh","text-amber-500"],["Peak Grid / Diesel","Rs. 65–95","/kWh","text-rose-500"],["Echo-Grid P2P","Rs. 40","/kWh","text-emerald-500"]].map(([title,value,unit,color])=><div key={title} className="border-b p-5 sm:border-b-0 sm:border-r last:border-0" style={{ background: "var(--solis-panel)", borderColor: "var(--solis-border)" }}><p className="text-xs solis-muted">{title}</p><p className={`mt-2 font-mono text-3xl font-black ${color}`}>{value}<span className="ml-1 text-xs solis-muted">{unit}</span></p></div>)}
         </div>
-        <div className="mt-4 overflow-hidden rounded-xl border" style={{ borderColor: "var(--solis-border)" }}><div className="flex h-14 text-[10px] font-bold"><div className="flex w-[76.25%] items-center bg-emerald-500 px-4 text-slate-950">Rs. 30.50 Seller Net • 2.77x gain</div><div className="flex w-[20%] items-center bg-cyan-500 px-3 text-slate-950">Rs. 8 Society</div><div className="flex min-w-10 flex-1 items-center justify-center bg-orange-500 text-white" title="Rs. 1.50 Echo-Grid fee">1.5</div></div><p className="px-4 py-2 text-right font-mono text-[9px] solis-muted">Rs. 30.50 + Rs. 8.00 + Rs. 1.50 = Rs. 40.00 / kWh</p></div>
+        <div className="mt-4 overflow-hidden rounded-xl border" style={{ borderColor: "var(--solis-border)" }}>
+          <div className="flex h-12 text-[10px] font-bold sm:h-14">
+            <div className="flex w-[76.25%] items-center px-3 text-slate-950 bg-emerald-500 sm:px-4">
+              <span className="truncate">Rs. 30.50 Seller Net <span className="hidden sm:inline">• 2.77x gain</span></span>
+            </div>
+            <div className="flex w-[20%] items-center justify-center bg-cyan-500 px-1.5 text-slate-950 sm:justify-start sm:px-3">
+              <span className="truncate"><span className="sm:hidden">Rs. 8</span><span className="hidden sm:inline">Rs. 8 Society</span></span>
+            </div>
+            <div className="flex min-w-8 flex-1 items-center justify-center bg-orange-500 text-white sm:min-w-10" title="Rs. 1.50 Echo-Grid fee">1.5</div>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 font-mono text-[9px] solis-muted sm:px-4">
+            <span className="sm:hidden">Seller Rs. 30.50 • Society Rs. 8 • Fee Rs. 1.50</span>
+            <span className="ml-auto">Rs. 30.50 + Rs. 8.00 + Rs. 1.50 = Rs. 40.00 / kWh</span>
+          </div>
+        </div>
       </section>
       <section id="market" className="mx-auto grid max-w-[1440px] gap-4 px-5 pb-14 md:grid-cols-2 lg:px-10">
         <article className="solis-card p-5"><p className="text-[9px] font-bold tracking-[.2em] text-cyan-600">03 • MARKET FEASIBILITY</p><h2 className="mt-2 text-lg font-bold">Start where the meters already meet.</h2><p className="mt-2 text-xs leading-6 solis-muted">Private societies offer a bounded place to test shared solar matching, resident opt-in, and transparent energy accounting. A real rollout still needs utility/regulatory review, accurate meter data, cybersecurity, and operating partners.</p></article>

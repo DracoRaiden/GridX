@@ -320,9 +320,9 @@ export default function DemoDocumentation({ resident = false }: { resident?: boo
           </div>
 
           {/* Language Toggle (English / Urdu) + Read Aloud Controls */}
-          <div dir="ltr" className="flex flex-wrap items-center gap-2">
+          <div dir="ltr" className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             <div
-              className="inline-flex items-center rounded-xl border p-1"
+              className="inline-flex flex-1 items-center justify-center rounded-xl border p-1 sm:flex-none"
               style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}
               role="group"
               aria-label="Guide language"
@@ -333,7 +333,7 @@ export default function DemoDocumentation({ resident = false }: { resident?: boo
               <button
                 type="button"
                 onClick={() => switchLang("en")}
-                className={`cursor-pointer rounded-lg px-3 py-1.5 text-[11px] font-bold transition ${
+                className={`flex-1 cursor-pointer rounded-lg px-3 py-1.5 text-[11px] font-bold transition sm:flex-none ${
                   lang === "en"
                     ? "bg-orange-500 text-white"
                     : "solis-muted hover:text-[var(--solis-text)]"
@@ -344,7 +344,7 @@ export default function DemoDocumentation({ resident = false }: { resident?: boo
               <button
                 type="button"
                 onClick={() => switchLang("ur")}
-                className={`cursor-pointer rounded-lg px-3 py-1.5 text-[11px] font-bold transition ${
+                className={`flex-1 cursor-pointer rounded-lg px-3 py-1.5 text-[11px] font-bold transition sm:flex-none ${
                   lang === "ur"
                     ? "bg-emerald-500 text-slate-950"
                     : "solis-muted hover:text-[var(--solis-text)]"
@@ -357,7 +357,7 @@ export default function DemoDocumentation({ resident = false }: { resident?: boo
             <button
               type="button"
               onClick={handleReadFullGuide}
-              className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border px-3.5 text-[11px] font-bold transition ${
+              className={`inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border px-3.5 text-[11px] font-bold transition sm:h-9 sm:w-auto ${
                 isReadingFull
                   ? "border-rose-500/50 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25"
                   : "border-emerald-500/40 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"

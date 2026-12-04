@@ -677,15 +677,15 @@ export default function VoiceCommandBar({
         </div>
 
         {/* Quick Replies + Input */}
-        <div className="border-t p-3.5" style={{ borderColor: "var(--solis-border)" }}>
-          <div className="mb-2.5 flex flex-wrap gap-1.5">
+        <div className="border-t p-3 sm:p-3.5" style={{ borderColor: "var(--solis-border)" }}>
+          <div className="no-scrollbar mb-2.5 flex gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
             {chips.map((chip) => (
               <button
                 type="button"
                 key={chip}
                 onClick={() => handleChipClick(chip)}
                 disabled={loading || recording}
-                className="cursor-pointer rounded-full border px-2.5 py-1 text-[10px] solis-muted transition hover:border-orange-500/50 hover:bg-orange-500/10 hover:text-orange-400 disabled:cursor-not-allowed disabled:opacity-50"
+                className="shrink-0 cursor-pointer whitespace-nowrap rounded-full border px-2.5 py-1.5 text-[10px] solis-muted transition hover:border-orange-500/50 hover:bg-orange-500/10 hover:text-orange-400 disabled:cursor-not-allowed disabled:opacity-50 sm:py-1"
                 style={{ borderColor: "var(--solis-border)" }}
               >
                 {chip}
@@ -701,8 +701,8 @@ export default function VoiceCommandBar({
                 if (event.key === "Enter" && !loading) void submitText(text);
               }}
               disabled={loading || recording}
-              placeholder="Type a message in Roman Urdu or English..."
-              className="solis-input min-w-0 flex-1 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-orange-500 disabled:cursor-not-allowed disabled:opacity-60"
+              placeholder="Type in Roman Urdu or English..."
+              className="solis-input min-w-0 flex-1 rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-orange-500 disabled:cursor-not-allowed disabled:opacity-60 sm:text-xs"
             />
             {loading ? (
               <div className="flex shrink-0 items-center gap-1.5">

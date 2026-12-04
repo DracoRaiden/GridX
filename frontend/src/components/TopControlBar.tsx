@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Moon, RotateCcw, Sun, SunMedium } from "lucide-react";
+import { Menu, Moon, RotateCcw, Sun, SunMedium } from "lucide-react";
 import { resetSim } from "@/lib/api";
 import type { GridState } from "@/types/grid";
 import WeatherPill from "./WeatherPill";
@@ -12,6 +12,7 @@ interface Props {
   title: string;
   theme: "dark" | "light";
   onThemeToggle: () => void;
+  onMenuOpen?: () => void;
 }
 
 export default function TopControlBar({
@@ -20,6 +21,7 @@ export default function TopControlBar({
   title,
   theme,
   onThemeToggle,
+  onMenuOpen,
 }: Props) {
   const [resetLoading, setResetLoading] = useState(false);
   const hour = Number(grid.sim_time.slice(0, 2));
@@ -53,12 +55,23 @@ export default function TopControlBar({
         : "border-red-500/30 bg-red-500/10 text-red-500 alert-pulse";
 
   return (
-    <header className="solis-sidebar sticky top-0 z-40 flex min-h-[64px] flex-wrap items-center justify-between gap-2 border-b px-4 py-2 lg:px-6">
-      <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-        <p className="text-sm font-bold">{title}</p>
+    <header className="solis-sidebar sticky top-0 z-40 flex min-h-[58px] items-center justify-between gap-2 border-b px-3 py-2 sm:min-h-[64px] sm:px-4 lg:px-6">
+      <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+        {onMenuOpen && (
+          <button
+            type="button"
+            onClick={onMenuOpen}
+            aria-label="Open navigation menu"
+            className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-xl border solis-muted transition hover:border-orange-500/50 hover:text-orange-400 md:hidden"
+            style={{ borderColor: "var(--solis-border)" }}
+          >
+            <Menu className="h-4 w-4" />
+          </button>
+        )}
+        <p className="truncate text-sm font-bold">{title}</p>
 
         <div
-          className="hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 sm:flex"
+          className="hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 lg:flex"
           style={{ borderColor: "var(--solis-border)" }}
         >
           {isNight ? (
@@ -70,12 +83,18 @@ export default function TopControlBar({
           <span className="text-[8px] solis-muted">STEP {grid.step_index}/48</span>
         </div>
 
-        <WeatherPill weather={grid.weather} notify={notify} />
+        <div className="hidden sm:block">
+          <WeatherPill weather={grid.weather} notify={notify} />
+        </div>
       </div>
 
-      <div className="flex items-center justify-end gap-2">
+      <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2">
+        <div className="sm:hidden">
+          <WeatherPill weather={grid.weather} notify={notify} />
+        </div>
+
         <span
-          className={`rounded-full border px-2.5 py-1.5 text-[9px] font-bold ${statusClass}`}
+          className={`hidden rounded-full border px-2.5 py-1.5 text-[9px] font-bold sm:inline-flex ${statusClass}`}
         >
           {gridStatus}
         </span>
@@ -86,7 +105,7 @@ export default function TopControlBar({
           disabled={resetLoading}
           aria-label="Reset simulation"
           title="Reset simulation to 06:00"
-          className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border solis-muted transition hover:border-orange-500/50 hover:bg-orange-500/10 hover:text-orange-500 disabled:cursor-not-allowed disabled:opacity-50"
+          className="grid h-9 w-9 cursor-pointer place-items-center rounded-lg border solis-muted transition hover:border-orange-500/50 hover:bg-orange-500/10 hover:text-orange-500 disabled:cursor-not-allowed disabled:opacity-50 sm:h-8 sm:w-8"
           style={{ borderColor: "var(--solis-border)" }}
         >
           <RotateCcw className={`h-3.5 w-3.5 ${resetLoading ? "animate-spin" : ""}`} />
@@ -97,7 +116,7 @@ export default function TopControlBar({
           onClick={onThemeToggle}
           aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
           title={theme === "dark" ? "Switch to light brightness" : "Switch to dark brightness"}
-          className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border text-amber-400 transition hover:border-amber-400/60 hover:bg-amber-500/10"
+          className="grid h-9 w-9 cursor-pointer place-items-center rounded-lg border text-amber-400 transition hover:border-amber-400/60 hover:bg-amber-500/10 sm:h-8 sm:w-8"
           style={{ borderColor: "var(--solis-border)" }}
         >
           {theme === "dark" ? (

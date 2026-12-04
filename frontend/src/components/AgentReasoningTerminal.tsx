@@ -67,10 +67,10 @@ export default function AgentReasoningTerminal({
         </div>
       )}
 
-      <div className="h-[360px] overflow-y-auto p-3 font-mono text-[10px]">
+      <div className="max-h-[460px] min-h-[260px] overflow-y-auto p-3 font-mono text-[10px] sm:h-[360px]">
         {visible.length === 0 ? (
-          <div className="grid h-full place-items-center text-center solis-muted">
-            <p>{emptyMessage}</p>
+          <div className="grid h-full min-h-[200px] place-items-center text-center solis-muted">
+            <p className="max-w-sm leading-5">{emptyMessage}</p>
           </div>
         ) : (
           visible.map((log, i) => {
@@ -85,15 +85,17 @@ export default function AgentReasoningTerminal({
             return (
               <div
                 key={log.id ?? `${log.time}-${log.action}-${i}`}
-                className="grid grid-cols-[44px_112px_116px_1fr] gap-2 border-b py-2.5 leading-5"
+                className="flex flex-col gap-1.5 border-b py-2.5 leading-5 sm:grid sm:grid-cols-[44px_112px_116px_1fr] sm:gap-2"
                 style={{ borderColor: "var(--solis-border)" }}
               >
-                <span className="solis-muted">{log.time}</span>
-                <span className={`h-fit w-fit rounded px-1.5 py-0.5 ${agentClass}`}>
-                  {log.agent}
-                </span>
-                <span className="truncate font-semibold text-orange-500">{log.action}</span>
-                <span className="break-words">{log.message}</span>
+                <div className="flex flex-wrap items-center gap-1.5 sm:contents">
+                  <span className="solis-muted">{log.time}</span>
+                  <span className={`h-fit w-fit rounded px-1.5 py-0.5 ${agentClass}`}>
+                    {log.agent}
+                  </span>
+                  <span className="truncate font-semibold text-orange-500">{log.action}</span>
+                </div>
+                <span className="break-words text-[11px] sm:text-[10px]">{log.message}</span>
               </div>
             );
           })

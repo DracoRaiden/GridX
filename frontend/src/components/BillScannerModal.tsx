@@ -125,19 +125,19 @@ export default function BillScannerModal({
       className={
         inline
           ? "relative w-full"
-          : "fixed inset-0 z-[70] grid place-items-center bg-slate-950/80 p-4 backdrop-blur-md"
+          : "fixed inset-0 z-[70] grid place-items-center bg-slate-950/80 p-2 backdrop-blur-md sm:p-4"
       }
       role="dialog"
       aria-modal={!inline}
     >
       <div
         className={`solis-panel w-full overflow-y-auto rounded-2xl border shadow-2xl ${
-          inline ? "" : "max-h-[92vh] max-w-3xl"
+          inline ? "" : "max-h-[94dvh] max-w-3xl"
         }`}
       >
         {/* Top Modal Header + Stepper */}
         <div
-          className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4"
+          className="flex flex-wrap items-center justify-between gap-2.5 border-b px-3.5 py-3 sm:gap-3 sm:px-5 sm:py-4"
           style={{ borderColor: "var(--solis-border)" }}
         >
           <div className="flex items-center gap-2.5">
@@ -394,7 +394,7 @@ export default function BillScannerModal({
             </div>
 
             {/* Vibrant 4-Card Breakdown Grid */}
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
               <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-semibold text-amber-300">Current Monthly Bill</span>
@@ -551,13 +551,13 @@ export default function BillScannerModal({
 
             {/* Footer Controls */}
             <div
-              className="flex flex-wrap items-center justify-between gap-3 border-t pt-4"
+              className="flex flex-col-reverse gap-2.5 border-t pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3"
               style={{ borderColor: "var(--solis-border)" }}
             >
               <button
                 type="button"
                 onClick={handleScanAnother}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold solis-muted transition hover:border-orange-500/50 hover:text-orange-400"
+                className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold solis-muted transition hover:border-orange-500/50 hover:text-orange-400 sm:w-auto"
                 style={{ borderColor: "var(--solis-border)" }}
               >
                 <ArrowLeft className="h-4 w-4" />
@@ -567,7 +567,7 @@ export default function BillScannerModal({
               <button
                 type="button"
                 onClick={handleSyncToDashboard}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 px-5 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg shadow-emerald-500/25 transition hover:brightness-110"
+                className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 px-5 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg shadow-emerald-500/25 transition hover:brightness-110 sm:w-auto"
               >
                 {synced ? (
                   <>
