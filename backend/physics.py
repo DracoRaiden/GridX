@@ -1,7 +1,8 @@
 """Deterministic microgrid physics and zero-leak accounting engine for Echo-Grid.
 
 All power measurements are strictly in kW and energy quantities in kWh
-(1 step = 0.5 hours). Every P2P clearing split reconciles to the exact paisa.
+(1 step = 0.5 hours). P2P receipts retain four-decimal PKR precision so small
+trades preserve the configured per-kWh fee instead of rounding it away.
 """
 
 from __future__ import annotations
@@ -343,7 +344,7 @@ def step_microgrid_deterministic(
     profile_override: Optional[Dict[str, Any]] = None,
     injected_leak_kw: Optional[float] = None,
     battery_reserve_kwh: Optional[float] = None,
-) -> Tuple[Dict[str, Any], List[Dict[str, str]]]:
+) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """Advance microgrid by step_delta (30-min steps) with exact zero-leak physics & accounting."""
     next_state = copy.deepcopy(state)
     grid = next_state["grid"]
@@ -406,6 +407,9 @@ def step_microgrid_deterministic(
 
     net_a_kwh = house_a_net_kw * STEP_HOURS
     surplus_kwh = 0.0
+    grid_import_a_kwh = 0.0
+    grid_export_a_kwh = 0.0
+    grid_import_b_kwh = 0.0
 
     if net_a_kwh >= 0.0:
         surplus_kwh = net_a_kwh
@@ -510,14 +514,14 @@ def step_microgrid_deterministic(
             )
             battery_discharge_remaining_kwh -= battery_drawn
 
-            buyer_cost_pkr = round(traded_kwh * eff_price, 2)
-            society_rev_pkr = round(traded_kwh * society_fee, 2)
-            platform_rev_pkr = round(traded_kwh * platform_fee, 2)
-            seller_rev_pkr = round(buyer_cost_pkr - society_rev_pkr - platform_rev_pkr, 2)
+            buyer_cost_pkr = round(traded_kwh * eff_price, 4)
+            society_rev_pkr = round(traded_kwh * society_fee, 4)
+            platform_rev_pkr = round(traded_kwh * platform_fee, 4)
+            seller_rev_pkr = round(buyer_cost_pkr - society_rev_pkr - platform_rev_pkr, 4)
 
-            wallet_a = round(wallet_a + seller_rev_pkr, 2)
+            wallet_a = round(wallet_a + seller_rev_pkr, 4)
             baseline_a = round(baseline_a + round(traded_kwh * solar_export_rate, 2), 2)
-            wallet_b = round(max(0.0, wallet_b - buyer_cost_pkr), 2)
+            wallet_b = round(max(0.0, wallet_b - buyer_cost_pkr), 4)
 
             buyer_backup_rate = (
                 DIESEL_BACKUP_PKR if is_load_shedding_window(sim_time) else wapda_tariff
@@ -531,10 +535,10 @@ def step_microgrid_deterministic(
                 float(metrics.get("total_kwh_traded", 0.0)) + traded_kwh, 4
             )
             metrics["society_transit_revenue_pkr"] = round(
-                float(metrics.get("society_transit_revenue_pkr", 0.0)) + society_rev_pkr, 2
+                float(metrics.get("society_transit_revenue_pkr", 0.0)) + society_rev_pkr, 4
             )
             metrics["echogrid_platform_fee_pkr"] = round(
-                float(metrics.get("echogrid_platform_fee_pkr", 0.0)) + platform_rev_pkr, 2
+                float(metrics.get("echogrid_platform_fee_pkr", 0.0)) + platform_rev_pkr, 4
             )
             metrics["co2_saved_kg"] = round(
                 float(metrics.get("co2_saved_kg", 0.0)) + (traded_kwh * CO2_KG_PER_KWH), 4
@@ -548,6 +552,7 @@ def step_microgrid_deterministic(
         surplus_kwh -= charge_kwh
 
         if surplus_kwh > 0.0:
+            grid_export_a_kwh = surplus_kwh
             export_rev = round(surplus_kwh * solar_export_rate, 2)
             wallet_a = round(wallet_a + export_rev, 2)
             baseline_a = round(baseline_a + export_rev, 2)
@@ -555,6 +560,7 @@ def step_microgrid_deterministic(
     # --- Remaining House B Deficit -> Grid Buy at wapda_tariff ---
     remaining_b_kwh = max(0.0, house_b_demand_kwh - traded_kwh)
     if remaining_b_kwh > 0.0:
+        grid_import_b_kwh = remaining_b_kwh
         grid_rate_b = DIESEL_BACKUP_PKR if is_load_shedding_window(sim_time) else wapda_tariff
         grid_cost_b = round(remaining_b_kwh * grid_rate_b, 2)
         wallet_b = round(max(0.0, wallet_b - grid_cost_b), 2)
@@ -562,12 +568,16 @@ def step_microgrid_deterministic(
     # --- Finalize House State (single clamped battery update) ---
     house_a["solar_kw"] = round(house_a_solar_kw, 2)
     house_a["load_kw"] = round(house_a_load_kw, 2)
+    house_a["intake_kw"] = round(grid_import_a_kwh / STEP_HOURS, 3)
+    house_a["export_kw"] = round((traded_kwh + grid_export_a_kwh) / STEP_HOURS, 3)
     house_a["battery_pct"] = round(max(0.0, min(100.0, (batt_a_kwh / HOUSE_A_BATTERY_KWH) * 100.0)), 2)
     house_a["wallet_pkr"] = round(wallet_a, 2)
     house_a["wapda_baseline_pkr"] = round(baseline_a, 2)
 
     house_b["solar_kw"] = round(house_b_solar_kw, 2)
     house_b["load_kw"] = round(house_b_load_kw, 2)
+    house_b["intake_kw"] = round((traded_kwh + grid_import_b_kwh) / STEP_HOURS, 3)
+    house_b["export_kw"] = 0.0
     house_b["battery_pct"] = round(max(0.0, min(100.0, float(house_b.get("battery_pct", 20.0)))), 2)
     house_b["wallet_pkr"] = round(wallet_b, 2)
 
@@ -623,7 +633,7 @@ def step_microgrid_deterministic(
     }
 
     # --- Build Clean Log Events ---
-    log_events: List[Dict[str, str]] = []
+    log_events: List[Dict[str, Any]] = []
     if kirchhoff["detected"]:
         log_events.append(
             {

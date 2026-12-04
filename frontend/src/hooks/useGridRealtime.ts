@@ -23,8 +23,8 @@ const baselineGrid: GridState = {
 };
 
 const baselineHouses: HousesState = {
-  house_a: { name: "House 14-A (Solar Villa)", role: "PROSUMER", solar_kw: 0, load_kw: 0.8, battery_pct: 50, min_battery_guardrail: 30, wallet_pkr: 1000, wapda_baseline_pkr: 1000, masjid_donation_kwh: 0 },
-  house_b: { name: "Plaza Shop 4-B (Workshop)", role: "CONSUMER", solar_kw: 0, load_kw: 1.5, battery_pct: 20, max_buy_price_pkr: 45, wallet_pkr: 5000, saved_vs_grid_pkr: 0 },
+  house_a: { name: "House 14-A (Solar Villa)", role: "PROSUMER", solar_kw: 0, load_kw: 0.8, intake_kw: 0, export_kw: 0, battery_pct: 50, min_battery_guardrail: 30, wallet_pkr: 1000, wapda_baseline_pkr: 1000, masjid_donation_kwh: 0 },
+  house_b: { name: "Plaza Shop 4-B (Workshop)", role: "CONSUMER", solar_kw: 0, load_kw: 1.5, intake_kw: 0, export_kw: 0, battery_pct: 20, max_buy_price_pkr: 45, wallet_pkr: 5000, saved_vs_grid_pkr: 0 },
   masjid: { name: "Sector C Jamia Masjid", total_donated_kwh: 0 },
 };
 

@@ -76,6 +76,8 @@ class ProsumerHouseState(BaseModel):
     role: Literal["PROSUMER"] = "PROSUMER"
     solar_kw: float = 0.0
     load_kw: float = 0.8
+    intake_kw: float = 0.0
+    export_kw: float = 0.0
     battery_pct: float = 50.0
     min_battery_guardrail: float = 30.0
     wallet_pkr: float = 1000.0
@@ -89,6 +91,8 @@ class ConsumerHouseState(BaseModel):
     role: Literal["CONSUMER"] = "CONSUMER"
     solar_kw: float = 0.0
     load_kw: float = 1.5
+    intake_kw: float = 0.0
+    export_kw: float = 0.0
     battery_pct: float = 20.0
     max_buy_price_pkr: float = 45.0
     wallet_pkr: float = 5000.0
@@ -134,6 +138,7 @@ class AgentLog(BaseModel):
     action: str
     message: str
     receipt: Optional[Dict[str, Any]] = None
+    transaction: Optional[Dict[str, Any]] = None
 
 
 class DispatchTicket(BaseModel):

@@ -375,6 +375,7 @@ def sim_tick(payload: SimTickRequest = Body(default_factory=SimTickRequest)) -> 
                 event["action"],
                 event["message"],
                 event.get("receipt"),
+                event.get("transaction"),
             )
             logs_added.append(AgentLog(**event))
 

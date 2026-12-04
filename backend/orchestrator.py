@@ -937,7 +937,7 @@ class MicrogridOrchestrator:
         step_delta: int = 1,
         scenario_cleared: bool = False,
         weather_location: Optional[str] = None,
-    ) -> Tuple[Dict[str, Any], List[Dict[str, str]]]:
+    ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
         """Run one simulation tick (or step_delta=0 for immediate scenario reaction).
 
         Returns:
@@ -1034,7 +1034,7 @@ class MicrogridOrchestrator:
                 *incident_events,
             ]
 
-        log_events: List[Dict[str, str]] = []
+        log_events: List[Dict[str, Any]] = []
 
         # --- 1. ProsumerAgent ---
         prosumer_dec, prosumer_meta = self.prosumer.decide(
@@ -1210,6 +1210,55 @@ class MicrogridOrchestrator:
             ),
         )
 
+        settled_trade = next_state["active_trade"]
+        settled_kwh = float(settled_trade["kwh"])
+        if settled_kwh > 0.0:
+            seller_node = str(settled_trade["from"])
+            buyer_node = str(settled_trade["to"])
+            seller_name = str(next_state["houses"][seller_node]["name"])
+            buyer_name = str(next_state["houses"][buyer_node]["name"])
+            price_per_kwh = float(settled_trade["clearing_price_pkr"])
+            society_fee_per_kwh = float(settled_trade["society_fee_pkr"])
+            platform_fee_per_kwh = float(settled_trade["platform_fee_pkr"])
+            buyer_paid = round(settled_kwh * price_per_kwh, 4)
+            society_received = round(settled_kwh * society_fee_per_kwh, 4)
+            platform_received = round(settled_kwh * platform_fee_per_kwh, 4)
+            seller_received = round(buyer_paid - society_received - platform_received, 4)
+            society_revenue_total = float(
+                next_state["society_metrics"]["society_transit_revenue_pkr"]
+            )
+            transformer_load_pct = float(next_state["grid"]["transformer_load_pct"])
+            log_events.append(
+                {
+                    "time": sim_time,
+                    "agent": "GRID_GUARDIAN",
+                    "action": "P2P_SETTLED",
+                    "message": (
+                        f"{seller_name} sold {settled_kwh:.4f} kWh to {buyer_name} at "
+                        f"Rs {price_per_kwh:.2f}/kWh. Buyer paid Rs {buyer_paid:.4f}; "
+                        f"seller received Rs {seller_received:.4f}; Society received "
+                        f"Rs {society_received:.4f} at Rs {society_fee_per_kwh:.2f}/kWh; "
+                        f"Echo-Grid received Rs {platform_received:.4f}."
+                    ),
+                    "transaction": {
+                        "seller_node": seller_node,
+                        "seller_name": seller_name,
+                        "buyer_node": buyer_node,
+                        "buyer_name": buyer_name,
+                        "energy_kwh": settled_kwh,
+                        "price_per_kwh_pkr": price_per_kwh,
+                        "buyer_paid_pkr": buyer_paid,
+                        "seller_received_pkr": seller_received,
+                        "society_fee_per_kwh_pkr": society_fee_per_kwh,
+                        "society_received_pkr": society_received,
+                        "platform_fee_per_kwh_pkr": platform_fee_per_kwh,
+                        "platform_received_pkr": platform_received,
+                        "society_revenue_total_pkr": society_revenue_total,
+                        "transformer_load_pct": transformer_load_pct,
+                    },
+                }
+            )
+
         # Propagate Guardian's identified isolated_node into kunda_alert if leak detected
         if kirchhoff["detected"] and guardian_dec and guardian_dec.get("isolate_node"):
             next_state["grid"]["kunda_alert"]["isolated_node"] = str(guardian_dec["isolate_node"])
@@ -1326,7 +1375,7 @@ class MicrogridOrchestrator:
         state: Dict[str, Any],
         scenario_type: str,
         weather_location: Optional[str] = None,
-    ) -> Tuple[Dict[str, Any], List[Dict[str, str]]]:
+    ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
         """Inject or clear a live chaos scenario and trigger immediate agent reaction (step_delta=0)."""
         normalized = str(scenario_type).strip().upper()
         is_clear = normalized == "CLEAR"
@@ -1412,7 +1461,14 @@ class MicrogridOrchestrator:
         self.fb.update_state(updated_state)
         logs_added: List[AgentLog] = []
         for event in log_events:
-            self.fb.append_log(event["time"], event["agent"], event["action"], event["message"])
+            self.fb.append_log(
+                event["time"],
+                event["agent"],
+                event["action"],
+                event["message"],
+                event.get("receipt"),
+                event.get("transaction"),
+            )
             logs_added.append(AgentLog(**event))
         return SimTickResponse(
             status="ok",

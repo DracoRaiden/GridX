@@ -96,7 +96,7 @@ export default function AgentReasoningTerminal({
                 className="border-b py-2.5"
                 style={{ borderColor: "var(--solis-border)" }}
               >
-                <div className="flex flex-col gap-1.5 leading-5 sm:grid sm:grid-cols-[44px_112px_116px_1fr] sm:gap-2">
+                <div className="flex min-w-0 flex-col gap-1.5 leading-5 sm:grid sm:grid-cols-[44px_112px_116px_minmax(0,1fr)] sm:gap-2">
                   <div className="flex flex-wrap items-center gap-1.5 sm:contents">
                     <span className="solis-muted">{log.time}</span>
                     <span className={`h-fit w-fit rounded px-1.5 py-0.5 ${agentClass}`}>
@@ -104,8 +104,36 @@ export default function AgentReasoningTerminal({
                     </span>
                     <span className="truncate font-semibold text-orange-500">{log.action}</span>
                   </div>
-                  <span className="break-words text-[11px] sm:text-[10px]">{log.message}</span>
+                  <span className="min-w-0 break-words text-[11px] sm:text-[10px]">{log.message}</span>
                 </div>
+                {log.transaction && (
+                  <section className="mt-2 min-w-0 rounded-lg border p-2.5" style={{ borderColor: "var(--solis-border)", background: "var(--solis-panel)" }}>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <p className="text-[9px] font-bold text-emerald-500">Settled energy transaction</p>
+                      <p className="font-mono text-[8px] solis-muted">{log.time} • Transformer {log.transaction.transformer_load_pct.toFixed(1)}%</p>
+                    </div>
+                    <p className="mt-1 break-words text-[10px] font-semibold">
+                      {log.transaction.seller_name} <span className="text-orange-500">sold to</span> {log.transaction.buyer_name}
+                    </p>
+                    <dl className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                      {[
+                        { label: "Energy", value: `${log.transaction.energy_kwh.toFixed(4)} kWh` },
+                        { label: "Price", value: `Rs ${log.transaction.price_per_kwh_pkr.toFixed(2)}/kWh` },
+                        { label: "Buyer paid", value: `Rs ${log.transaction.buyer_paid_pkr.toFixed(4)}` },
+                        { label: "Seller received", value: `Rs ${log.transaction.seller_received_pkr.toFixed(4)}` },
+                        { label: "Society received", value: `Rs ${log.transaction.society_received_pkr.toFixed(4)} • Rs ${log.transaction.society_fee_per_kwh_pkr.toFixed(2)}/kWh` },
+                        { label: "Echo-Grid received", value: `Rs ${log.transaction.platform_received_pkr.toFixed(4)} • Rs ${log.transaction.platform_fee_per_kwh_pkr.toFixed(2)}/kWh` },
+                        { label: "Society total to date", value: `Rs ${log.transaction.society_revenue_total_pkr.toFixed(4)}` },
+                      ].map(item => (
+                        <div key={item.label} className={`min-w-0 rounded-md p-1.5 ${item.label === "Society received" ? "bg-cyan-500/10" : "bg-white/[.03]"}`}>
+                          <dt className="text-[7px] solis-muted">{item.label}</dt>
+                          <dd className={`mt-0.5 break-words font-mono text-[8px] font-bold ${item.label === "Society received" ? "text-cyan-500" : ""}`}>{item.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                    <p className="mt-1.5 text-[8px] solis-muted">Buyer payment reconciles to seller proceeds + Society transit + Echo-Grid fee.</p>
+                  </section>
+                )}
                 {log.receipt && (
                   <details className="mt-2 rounded-lg border px-3 py-2 text-[9px]" style={{ borderColor: "var(--solis-border)" }}>
                     <summary className="cursor-pointer font-bold text-cyan-500">

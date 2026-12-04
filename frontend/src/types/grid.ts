@@ -83,6 +83,8 @@ export interface ProsumerHouseState {
   role: "PROSUMER";
   solar_kw: number;
   load_kw: number;
+  intake_kw?: number;
+  export_kw?: number;
   battery_pct: number;
   min_battery_guardrail: number;
   wallet_pkr: number;
@@ -96,6 +98,8 @@ export interface ConsumerHouseState {
   role: "CONSUMER";
   solar_kw: number;
   load_kw: number;
+  intake_kw?: number;
+  export_kw?: number;
   battery_pct: number;
   max_buy_price_pkr: number;
   wallet_pkr: number;
@@ -142,6 +146,24 @@ export interface AgentLog {
   action: string;
   message: string;
   receipt?: AgentReceipt | null;
+  transaction?: TransactionReceipt | null;
+}
+
+export interface TransactionReceipt {
+  seller_node: string;
+  seller_name: string;
+  buyer_node: string;
+  buyer_name: string;
+  energy_kwh: number;
+  price_per_kwh_pkr: number;
+  buyer_paid_pkr: number;
+  seller_received_pkr: number;
+  society_fee_per_kwh_pkr: number;
+  society_received_pkr: number;
+  platform_fee_per_kwh_pkr: number;
+  platform_received_pkr: number;
+  society_revenue_total_pkr: number;
+  transformer_load_pct: number;
 }
 
 export interface AgentToolCallReceipt {

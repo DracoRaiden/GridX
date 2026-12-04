@@ -92,8 +92,8 @@ export function settleSociety(day: DayResult, uptoStep = day.steps.length - 1): 
   return {
     tradedKwh: round(tradedKwh),
     tradeCount: trades.length,
-    societyRevenue: round(trades.reduce((s, t) => s + t.kwh * t.societyFee, 0)),
-    platformRevenue: round(trades.reduce((s, t) => s + t.kwh * t.platformFee, 0)),
+    societyRevenue: round(trades.reduce((s, t) => s + t.kwh * t.societyFee, 0), 4),
+    platformRevenue: round(trades.reduce((s, t) => s + t.kwh * t.platformFee, 0), 4),
     communitySavings: round(communitySavings),
     co2Kg: round(tradedKwh * 0.45, 1),
     peakTransformerPct: Math.max(...day.steps.slice(0, uptoStep + 1).map(s => s.transformerPct)),

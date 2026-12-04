@@ -864,6 +864,7 @@ export default function DashboardPage() {
                 grid={realtime.grid}
                 houses={realtime.houses}
                 metrics={realtime.societyMetrics}
+                activeTrade={realtime.activeTrade}
               />
               <section className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
                 {[

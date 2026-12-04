@@ -98,8 +98,8 @@ function sumSocietyTotals(dayResults: readonly DayResult[]): SocietyTotals {
   return {
     tradedKwh: round(totals.reduce((sum, value) => sum + value.tradedKwh, 0)),
     tradeCount: totals.reduce((sum, value) => sum + value.tradeCount, 0),
-    societyRevenue: round(totals.reduce((sum, value) => sum + value.societyRevenue, 0)),
-    platformRevenue: round(totals.reduce((sum, value) => sum + value.platformRevenue, 0)),
+    societyRevenue: round(totals.reduce((sum, value) => sum + value.societyRevenue, 0), 4),
+    platformRevenue: round(totals.reduce((sum, value) => sum + value.platformRevenue, 0), 4),
     communitySavings: round(totals.reduce((sum, value) => sum + value.communitySavings, 0)),
     co2Kg: round(totals.reduce((sum, value) => sum + value.co2Kg, 0), 1),
     peakTransformerPct: Math.max(...totals.map(value => value.peakTransformerPct)),

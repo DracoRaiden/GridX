@@ -293,6 +293,7 @@ class FirebaseManager:
         action: str,
         message: str,
         receipt: Optional[Dict[str, Any]] = None,
+        transaction: Optional[Dict[str, Any]] = None,
     ) -> str:
         """Push exactly ONE log entry to /logs and prune oldest entries if unbounded."""
         with self._lock:
@@ -304,6 +305,8 @@ class FirebaseManager:
             }
             if receipt is not None:
                 entry["receipt"] = copy.deepcopy(receipt)
+            if transaction is not None:
+                entry["transaction"] = copy.deepcopy(transaction)
             if self.connected:
                 pushed = db.reference("/logs").push(entry)
                 self._prune_logs_locked()

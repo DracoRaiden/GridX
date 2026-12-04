@@ -196,6 +196,23 @@ def test_a_full_48_step_stress(client: TestClient) -> Dict[str, Any]:
             assert split_sum == round(trade["clearing_price_pkr"], 2), (
                 f"Rupee split mismatch at step {step}: {split_sum} != {trade['clearing_price_pkr']}"
             )
+            settlement_log = next(
+                (entry for entry in tick_data["logs_added"] if entry["action"] == "P2P_SETTLED"),
+                None,
+            )
+            assert settlement_log is not None, f"Missing settlement ledger entry at step {step}"
+            receipt = settlement_log["transaction"]
+            assert receipt["seller_name"] == "House 14-A (Solar Villa)"
+            assert receipt["buyer_name"] == "Plaza Shop 4-B (Workshop)"
+            assert round(receipt["buyer_paid_pkr"], 4) == round(
+                receipt["seller_received_pkr"]
+                + receipt["society_received_pkr"]
+                + receipt["platform_received_pkr"],
+                4,
+            )
+            assert round(receipt["society_received_pkr"], 4) == round(
+                trade["kwh"] * trade["society_fee_pkr"], 4
+            )
 
         state = firebase_manager.get_state()
         validated = FirebaseRootState.model_validate(state)
@@ -213,6 +230,11 @@ def test_a_full_48_step_stress(client: TestClient) -> Dict[str, Any]:
         assert 0.0 <= house_a.load_kw < 20.0, f"House A load not in kW: {house_a.load_kw}"
         assert 0.0 <= house_b.solar_kw < 20.0, f"House B solar not in kW: {house_b.solar_kw}"
         assert 0.0 <= house_b.load_kw < 20.0, f"House B load not in kW: {house_b.load_kw}"
+        assert house_a.intake_kw >= 0.0 and house_a.export_kw >= 0.0
+        assert house_b.intake_kw >= 0.0 and house_b.export_kw >= 0.0
+        if trade["kwh"] > 0.0:
+            assert house_a.export_kw + 1e-3 >= trade["kwh"] / physics.STEP_HOURS
+            assert house_b.intake_kw + 1e-3 >= trade["kwh"] / physics.STEP_HOURS
 
         # Monotonic society metrics
         assert metrics.total_kwh_traded >= prev_metrics["total_kwh_traded"]

@@ -1,12 +1,12 @@
 import { Activity, Coins, Leaf, Sun, Zap } from "lucide-react";
-import type { GridState, HousesState, SocietyMetrics } from "@/types/grid";
+import type { ActiveTrade, GridState, HousesState, SocietyMetrics } from "@/types/grid";
 
-export default function SocietyOverviewCards({ grid, houses, metrics }: { grid: GridState; houses: HousesState; metrics: SocietyMetrics }) {
+export default function SocietyOverviewCards({ grid, houses, metrics, activeTrade }: { grid: GridState; houses: HousesState; metrics: SocietyMetrics; activeTrade: ActiveTrade }) {
   const totalSolar = houses.house_a.solar_kw + houses.house_b.solar_kw;
   const cards = [
-    { title: "Society Power & Capacity", primary: `${totalSolar.toFixed(2)} kW`, primaryLabel: "Live Solar Generation", secondary: `${grid.transformer_load_pct.toFixed(1)}%`, secondaryLabel: `Transformer Load / ${grid.transformer_cap_pct}% cap`, icon: Sun, color: "text-orange-500" },
-    { title: "Active P2P Clearing", primary: `${metrics.total_kwh_traded.toFixed(1)} kWh`, primaryLabel: "Session Traded", secondary: "Rs. 40.00/kWh", secondaryLabel: "vs Rs. 65 Grid Peak", icon: Zap, color: "text-emerald-500" },
-    { title: "Society B2B Revenue", primary: `Rs. ${metrics.society_transit_revenue_pkr.toFixed(2)}`, primaryLabel: "Society Transit @ Rs. 8/kWh", secondary: `Rs. ${metrics.echogrid_platform_fee_pkr.toFixed(2)}`, secondaryLabel: "Echo-Grid @ Rs. 1.50/kWh", icon: Coins, color: "text-cyan-500" },
+    { title: "Society Power & Capacity", primary: `${totalSolar.toFixed(2)} kW`, primaryLabel: `Live solar • ${grid.sim_time}`, secondary: `${grid.transformer_load_pct.toFixed(1)}%`, secondaryLabel: `Transformer Load / ${grid.transformer_cap_pct}% cap`, icon: Sun, color: "text-orange-500" },
+    { title: "Active P2P Clearing", primary: `${metrics.total_kwh_traded.toFixed(1)} kWh`, primaryLabel: `Session total • ${activeTrade.kwh.toFixed(4)} kWh at ${activeTrade.timestamp}`, secondary: `Rs. ${grid.p2p_clearing_pkr.toFixed(2)}/kWh`, secondaryLabel: `Live clearing • Grid Rs. ${grid.wapda_tariff_pkr.toFixed(2)}/kWh`, icon: Zap, color: "text-emerald-500" },
+    { title: "Society B2B Revenue", primary: `Rs. ${metrics.society_transit_revenue_pkr.toFixed(4)}`, primaryLabel: "Society Transit @ Rs. 8/kWh", secondary: `Rs. ${metrics.echogrid_platform_fee_pkr.toFixed(4)}`, secondaryLabel: "Echo-Grid @ Rs. 1.50/kWh", icon: Coins, color: "text-cyan-500" },
     { title: "Community & Green Impact", primary: `${houses.masjid.total_donated_kwh.toFixed(1)} kWh`, primaryLabel: "Jamia Masjid Donated", secondary: `${metrics.co2_saved_kg.toFixed(1)} kg CO₂`, secondaryLabel: "Diesel Offset", icon: Leaf, color: "text-emerald-500" },
   ];
   return (
@@ -18,7 +18,7 @@ export default function SocietyOverviewCards({ grid, houses, metrics }: { grid: 
         </article>
       ))}
       <div className="col-span-full flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border px-4 py-2 font-mono text-[10px] solis-muted" style={{ borderColor: "var(--solis-border)", background: "var(--solis-sidebar)" }}>
-        <Activity className="h-3.5 w-3.5 text-orange-500" /><strong className="text-orange-500">Rs. 40.00 / kWh</strong><span>Rs. 30.50 Seller Net</span><span>+</span><span className="text-cyan-500">Rs. 8.00 Society Transit</span><span>+</span><span>Rs. 1.50 Echo-Grid</span><span>= Rs. 40.00</span>
+        <Activity className="h-3.5 w-3.5 text-orange-500" /><strong className="text-orange-500">Rs. {activeTrade.clearing_price_pkr.toFixed(2)} / kWh</strong><span>Rs. {activeTrade.seller_net_pkr.toFixed(2)} Seller Net</span><span>+</span><span className="text-cyan-500">Rs. {activeTrade.society_fee_pkr.toFixed(2)} Society / kWh</span><span>+</span><span>Rs. {activeTrade.platform_fee_pkr.toFixed(2)} Echo-Grid</span><span>• {grid.sim_time} • step {grid.step_index + 1}/48</span>
       </div>
     </section>
   );

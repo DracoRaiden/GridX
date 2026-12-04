@@ -571,16 +571,25 @@ export default function TryItYourselfPage({
     ? selectedWindow.dayResults.flatMap(day => day.steps.flatMap(step => step.trades
       .filter(trade => trade.seller === USER_ID || trade.buyer === USER_ID)
       .map(trade => {
-        const peerId = trade.seller === USER_ID ? trade.buyer : trade.seller;
-        const peerName = day.nodes.find(node => node.id === peerId)?.name ?? peerId;
+        const sellerName = day.nodes.find(node => node.id === trade.seller)?.name ?? trade.seller;
+        const buyerName = day.nodes.find(node => node.id === trade.buyer)?.name ?? trade.buyer;
         const sold = trade.seller === USER_ID;
+        const buyerPaidPkr = Math.round(trade.kwh * trade.price * 10000) / 10000;
+        const societyFeePkr = Math.round(trade.kwh * trade.societyFee * 10000) / 10000;
+        const platformFeePkr = Math.round(trade.kwh * trade.platformFee * 10000) / 10000;
         return {
           time: step.time,
-          peerName,
+          sellerName,
+          buyerName,
           direction: sold ? "SOLD" : "BOUGHT",
           kwh: trade.kwh,
           price: trade.price,
-          cashflow: sold ? trade.kwh * trade.sellerNet : -trade.kwh * trade.price,
+          buyerPaidPkr,
+          sellerReceivedPkr: Math.round((buyerPaidPkr - societyFeePkr - platformFeePkr) * 10000) / 10000,
+          societyFeePkr,
+          societyFeePerKwhPkr: trade.societyFee,
+          platformFeePkr,
+          platformFeePerKwhPkr: trade.platformFee,
         };
       })))
     : [];
@@ -876,8 +885,8 @@ export default function TryItYourselfPage({
                       </div>
                       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
                         <Metric label="Community energy traded" value={`${selectedWindow.society.tradedKwh.toFixed(1)} kWh`} icon={<ArrowLeftRight className="h-3.5 w-3.5" />} />
-                        <Metric label="Society transit revenue" value={pkr(selectedWindow.society.societyRevenue)} icon={<HandCoins className="h-3.5 w-3.5" />} />
-                        <Metric label="Platform revenue" value={pkr(selectedWindow.society.platformRevenue)} icon={<Sparkles className="h-3.5 w-3.5" />} />
+                        <Metric label="Society transit revenue" value={`Rs ${selectedWindow.society.societyRevenue.toFixed(4)}`} icon={<HandCoins className="h-3.5 w-3.5" />} />
+                        <Metric label="Platform revenue" value={`Rs ${selectedWindow.society.platformRevenue.toFixed(4)}`} icon={<Sparkles className="h-3.5 w-3.5" />} />
                         <Metric label="Estimated CO₂ avoided" value={`${selectedWindow.society.co2Kg.toFixed(1)} kg`} icon={<Cloud className="h-3.5 w-3.5" />} />
                       </div>
                     </section>
@@ -900,23 +909,34 @@ export default function TryItYourselfPage({
                           </div>
                         </div>
                         {tradeRows.length ? (
-                          <div className="mt-3 max-h-64 overflow-auto">
-                            <table className="w-full min-w-[380px] text-left text-[8px]">
-                              <thead className="sticky top-0 solis-muted" style={{ background: "var(--solis-canvas)" }}>
-                                <tr><th className="pb-2 font-medium">Time</th><th className="pb-2 font-medium">Peer</th><th className="pb-2 font-medium">Action</th><th className="pb-2 text-right font-medium">Units</th><th className="pb-2 text-right font-medium">Cashflow</th></tr>
-                              </thead>
-                              <tbody>
-                                {visibleTradeRows.map((trade, index) => (
-                                  <tr key={`${trade.time}-${trade.peerName}-${index}`} className="border-t" style={{ borderColor: "var(--solis-border)" }}>
-                                    <td className="py-2 font-mono">{trade.time}</td>
-                                    <td className="py-2">{trade.peerName}</td>
-                                    <td className={`py-2 font-bold ${trade.direction === "SOLD" ? "text-emerald-500" : "text-cyan-500"}`}>{trade.direction} @ Rs {trade.price}</td>
-                                    <td className="py-2 text-right font-mono">{trade.kwh.toFixed(2)}</td>
-                                    <td className="py-2 text-right font-mono">{pkr(trade.cashflow, true)}</td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
+                          <div className="mt-3 max-h-64 min-w-0 space-y-2 overflow-x-hidden overflow-y-auto overscroll-contain pr-1">
+                            {visibleTradeRows.map((trade, index) => (
+                              <article key={`${trade.time}-${trade.sellerName}-${trade.buyerName}-${index}`} className="min-w-0 rounded-lg border p-2.5" style={{ borderColor: "var(--solis-border)", background: "var(--solis-panel)" }}>
+                                <div className="flex min-w-0 items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <p className="text-[8px] font-bold uppercase tracking-wide solis-muted">{trade.time} • {trade.direction === "SOLD" ? "You sold" : "You bought"}</p>
+                                    <p className="mt-1 break-words text-[9px] font-semibold">{trade.sellerName} <span className="text-orange-500">→</span> {trade.buyerName}</p>
+                                  </div>
+                                  <ArrowLeftRight className="mt-1 h-3.5 w-3.5 shrink-0 text-orange-500" />
+                                </div>
+                                <dl className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                                  {[
+                                    { label: "Energy", value: `${trade.kwh.toFixed(4)} kWh` },
+                                    { label: "Price", value: `Rs ${trade.price.toFixed(2)}/kWh` },
+                                    { label: "Buyer pays", value: `Rs ${trade.buyerPaidPkr.toFixed(4)}` },
+                                    { label: "Seller receives", value: `Rs ${trade.sellerReceivedPkr.toFixed(4)}` },
+                                    { label: "Society receives", value: `Rs ${trade.societyFeePkr.toFixed(4)} • Rs ${trade.societyFeePerKwhPkr.toFixed(2)}/kWh` },
+                                    { label: "Echo-Grid fee", value: `Rs ${trade.platformFeePkr.toFixed(4)} • Rs ${trade.platformFeePerKwhPkr.toFixed(2)}/kWh` },
+                                  ].map(item => (
+                                    <div key={item.label} className={`min-w-0 rounded-md p-1.5 ${item.label === "Society receives" ? "bg-cyan-500/10" : "bg-white/[.03]"}`}>
+                                      <dt className="text-[7px] solis-muted">{item.label}</dt>
+                                      <dd className={`mt-0.5 break-words font-mono text-[8px] font-bold ${item.label === "Society receives" ? "text-cyan-500" : ""}`}>{item.value}</dd>
+                                    </div>
+                                  ))}
+                                </dl>
+                                <p className="mt-1.5 text-[7px] solis-muted">Buyer total is split between seller proceeds, the Society transit fee, and Echo-Grid.</p>
+                              </article>
+                            ))}
                           </div>
                         ) : (
                           <p className="mt-3 rounded-lg border border-dashed p-3 text-center text-[9px] solis-muted" style={{ borderColor: "var(--solis-border)" }}>No local trades were settled in this window.</p>
