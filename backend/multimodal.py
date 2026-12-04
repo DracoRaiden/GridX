@@ -38,6 +38,7 @@ from schemas import (
     VoiceCommandResponse,
     WAPDA_TARIFF_PKR,
 )
+import tts_service
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +112,14 @@ VOICE_AGENT_SYSTEM_PROMPT: str = (
     "   - Explicit scenario requests (e.g. 'Masjid mode on kar do', 'Clear the theft alert') -> call trigger_scenario_action\n"
     "4. Reply concisely in 1-2 sentences in the SAME language style the user used "
     "(friendly Roman Urdu if user spoke Urdu/Roman Urdu; crisp English if English).\n"
-    '5. Return ONLY a single valid JSON object: {"action_taken": "UPPER_SNAKE_ACTION", "reply": "1-2 sentence reply"}'
+    "5. Set reply_language to 'ur' if the user spoke Urdu, Roman Urdu, or Urdu script; otherwise 'en'.\n"
+    "6. Set speech_text:\n"
+    "   - If reply_language is 'ur', write the EXACT same 1-2 sentence reply in clean native Urdu script (اردو) "
+    "using natural spoken words (e.g. فیصد, یونٹ, روپے) so Pakistani Urdu TTS pronounces it clearly.\n"
+    "   - If reply_language is 'en', set speech_text to the exact clean English reply.\n"
+    '7. Return ONLY a single valid JSON object: '
+    '{"action_taken": "UPPER_SNAKE_ACTION", "reply": "1-2 sentence reply", '
+    '"reply_language": "ur|en", "speech_text": "Urdu script or English speech text"}'
 )
 
 VOICE_TOOLS: List[Dict[str, Any]] = [
@@ -259,41 +267,101 @@ def _default_generic_bill_fallback() -> Dict[str, Any]:
     }
 
 
+_STRONG_ROMAN_URDU_MARKERS = frozenset(
+    {
+        "meri",
+        "mera",
+        "mere",
+        "hamari",
+        "hamara",
+        "aaj",
+        "bijli",
+        "kitni",
+        "kitna",
+        "neeche",
+        "niche",
+        "rakho",
+        "rakhna",
+        "rakh",
+        "karo",
+        "karna",
+        "kardo",
+        "dena",
+        "dedo",
+        "baje",
+        "bechna",
+        "becho",
+        "khareed",
+        "khareedna",
+        "rupay",
+        "rupaye",
+        "mehngi",
+        "sasti",
+        "zyada",
+        "ziada",
+        "bachat",
+        "bachao",
+        "hatao",
+        "khatam",
+        "chalu",
+        "shuru",
+        "bilkul",
+        "abhi",
+        "nahi",
+        "nahin",
+        "jaye",
+        "jaaye",
+        "jayegi",
+        "jaayegi",
+        "dukaan",
+        "dukan",
+        "sadqa",
+        "batao",
+        "dikhao",
+        "oopar",
+        "upar",
+        "lagao",
+    }
+)
+
+_WEAK_ROMAN_URDU_MARKERS = frozenset(
+    {
+        "mat",
+        "kar",
+        "masjid",
+        "ko",
+        "hui",
+        "hai",
+        "hain",
+        "se",
+        "aur",
+        "bech",
+        "kam",
+        "bacha",
+        "band",
+        "tak",
+        "na",
+        "ki",
+        "ka",
+        "ke",
+        "par",
+        "mein",
+    }
+)
+
+
+def _has_urdu_script(text: str) -> bool:
+    return bool(re.search(r"[\u0600-\u06FF]", text or ""))
+
+
 def _is_urdu_or_roman_urdu(text: str) -> bool:
-    if re.search(r"[\u0600-\u06FF]", text):
+    if _has_urdu_script(text):
         return True
-    lowered = f" {text.lower()} "
-    roman_markers = (
-        " meri ",
-        " mera ",
-        " aaj ",
-        " bijli ",
-        " kitni ",
-        " neeche ",
-        " mat ",
-        " jaye ",
-        " kar ",
-        " karo ",
-        " dena ",
-        " masjid ",
-        " ko ",
-        " hui ",
-        " hai ",
-        " se ",
-        " aur ",
-        " baje ",
-        " bech ",
-        " khareed ",
-        " rupay ",
-        " mehngi ",
-        " sasti ",
-        " zyada ",
-        " kam ",
-        " bacha ",
-        " bachat ",
-    )
-    hits = sum(1 for token in roman_markers if token in lowered)
-    return hits >= 2
+    tokens = set(re.findall(r"[a-z]+", (text or "").lower()))
+    if tokens & _STRONG_ROMAN_URDU_MARKERS:
+        return True
+    weak_hits = len(tokens & _WEAK_ROMAN_URDU_MARKERS)
+    return weak_hits >= 2
 
 
 def _inspect_audio_silence(
@@ -767,6 +835,7 @@ def process_voice_command(
     text: Optional[str],
     orchestrator: Optional[Any] = None,
     content_type: Optional[str] = None,
+    tts_enabled: bool = True,
 ) -> Dict[str, Any]:
     """Process an Urdu/Roman Urdu/English audio or text command via Groq Whisper + Tool Calling."""
     transcript: Optional[str] = None
@@ -959,7 +1028,7 @@ def process_voice_command(
         tool_registry=tool_registry,
         model=llm_client.primary_model,
         max_rounds=2,
-        max_tokens=320,
+        max_tokens=420,
         temperature=0.15,
     )
 
@@ -1004,7 +1073,8 @@ def process_voice_command(
         else:
             summary_data = None
 
-        reply = _build_fallback_reply(
+        reply_language = "ur" if prefer_urdu else "en"
+        reply, speech_text = _build_fallback_reply_pair(
             prefer_urdu=prefer_urdu,
             updated_guardrails=updated_guardrails,
             summary_data=summary_data,
@@ -1018,13 +1088,48 @@ def process_voice_command(
         # Keep clean action names when multiple guardrails were set
         if not action_taken or action_taken in {"NONE", "UNKNOWN"}:
             action_taken = _derive_action_name(actions_executed)
-        reply = str(llm_result.get("reply", "")).strip() or _build_fallback_reply(
-            prefer_urdu=prefer_urdu,
-            updated_guardrails=updated_guardrails,
-            summary_data=get_live_status_summary() if not updated_guardrails else None,
-        )
 
-    # Step C: Append exactly ONE VOICE_AGENT log and return CONTRACT.md response
+        raw_lang = str(llm_result.get("reply_language", "")).strip().lower()
+        if raw_lang in ("ur", "en"):
+            reply_language = "ur" if (raw_lang == "ur" or prefer_urdu) else "en"
+        else:
+            reply_language = "ur" if prefer_urdu else "en"
+
+        raw_reply = str(llm_result.get("reply", "")).strip()
+        raw_speech = str(llm_result.get("speech_text", "")).strip()
+
+        need_fallback_pair = (
+            not raw_reply
+            or (reply_language == "ur" and not _has_urdu_script(raw_speech))
+        )
+        fb_reply = ""
+        fb_speech = ""
+        if need_fallback_pair:
+            fb_summary = get_live_status_summary() if not updated_guardrails else None
+            fb_reply, fb_speech = _build_fallback_reply_pair(
+                prefer_urdu=(reply_language == "ur"),
+                updated_guardrails=updated_guardrails,
+                summary_data=fb_summary,
+            )
+
+        reply = raw_reply or fb_reply
+        if reply_language == "ur":
+            speech_text = raw_speech if _has_urdu_script(raw_speech) else fb_speech
+        else:
+            speech_text = raw_speech or reply
+
+    # Step C: Optional Zero-Key Neural TTS synthesis (never blocks or crashes endpoint)
+    if tts_enabled:
+        tts_result = tts_service.synthesize_speech(speech_text, lang=reply_language)
+        audio_base64 = tts_result.get("audio_base64")
+        audio_mime_type = tts_result.get("audio_mime_type")
+        tts_provider = tts_result.get("tts_provider")
+    else:
+        audio_base64 = None
+        audio_mime_type = None
+        tts_provider = "disabled"
+
+    # Step D: Append exactly ONE VOICE_AGENT log and return CONTRACT.md response
     log_message = (
         f"Command: \"{transcript}\" -> {action_taken} | {reply}"
         if not updated_guardrails
@@ -1037,6 +1142,11 @@ def process_voice_command(
         action_taken=action_taken,
         reply=reply,
         updated_guardrails=updated_guardrails,
+        reply_language=reply_language,
+        speech_text=speech_text,
+        audio_base64=audio_base64,
+        audio_mime_type=audio_mime_type,
+        tts_provider=tts_provider,
     )
     return response_model.model_dump()
 
@@ -1053,34 +1163,60 @@ def _derive_action_name(actions: List[str]) -> str:
     return "UPDATE_GUARDRAILS"
 
 
-def _build_fallback_reply(
+_URDU_SCENARIO_LABELS: Dict[str, str] = {
+    "NONE": "نارمل حالت",
+    "CLEAR": "نارمل حالت",
+    "CLOUD_DROP": "بادلوں کی کمی",
+    "PEAK_SPIKE": "پیک لوڈ اضافہ",
+    "KUNDA_THEFT": "کنڈا چوری الرٹ",
+    "MASJID_MODE": "مسجد موڈ",
+}
+
+
+def _fmt_num(value: float) -> str:
+    return f"{value:.0f}" if float(value).is_integer() else f"{value:.1f}"
+
+
+def _build_fallback_reply_pair(
     prefer_urdu: bool,
     updated_guardrails: Dict[str, Any],
     summary_data: Optional[Dict[str, Any]],
-) -> str:
+) -> Tuple[str, str]:
+    """Return (ui_reply, speech_text) where Urdu speech_text uses native Urdu script."""
     if updated_guardrails:
         parts_ur: List[str] = []
+        parts_ur_script: List[str] = []
         parts_en: List[str] = []
         if "min_battery_guardrail" in updated_guardrails:
-            v = updated_guardrails["min_battery_guardrail"]
+            v = float(updated_guardrails["min_battery_guardrail"])
             parts_ur.append(f"House 14-A ki battery reserve {v:.0f}% set kar di hai")
+            parts_ur_script.append(f"ہاؤس 14 اے کی بیٹری ریزرو {v:.0f} فیصد پر سیٹ کر دی گئی ہے")
             parts_en.append(f"House 14-A minimum battery guardrail set to {v:.1f}%")
         if "masjid_donation_kwh" in updated_guardrails:
-            v = updated_guardrails["masjid_donation_kwh"]
+            v = float(updated_guardrails["masjid_donation_kwh"])
             parts_ur.append(f"Masjid donation {v:.1f} kWh set kar di hai")
+            parts_ur_script.append(f"مسجد کے لیے {_fmt_num(v)} یونٹ عطیہ سیٹ کر دیا گیا ہے")
             parts_en.append(f"Sector C Jamia Masjid donation pledged at {v:.1f} kWh")
         if "max_buy_price_pkr" in updated_guardrails:
-            v = updated_guardrails["max_buy_price_pkr"]
+            v = float(updated_guardrails["max_buy_price_pkr"])
             parts_ur.append(f"Shop 4-B ka max buy price Rs. {v:.1f}/kWh set kar diya hai")
+            parts_ur_script.append(
+                f"شاپ 4 بی کی زیادہ سے زیادہ خریداری قیمت {_fmt_num(v)} روپے فی یونٹ سیٹ کر دی گئی ہے"
+            )
             parts_en.append(f"Plaza Shop 4-B max buy price updated to Rs. {v:.1f}/kWh")
         if "active_scenario" in updated_guardrails:
-            sc = updated_guardrails["active_scenario"]
+            sc = str(updated_guardrails["active_scenario"])
+            sc_ur = _URDU_SCENARIO_LABELS.get(sc.upper(), sc)
             parts_ur.append(f"grid scenario '{sc}' par update kar diya hai")
+            parts_ur_script.append(f"گرڈ منظرنامہ {sc_ur} پر اپڈیٹ کر دیا گیا ہے")
             parts_en.append(f"microgrid scenario updated to '{sc}'")
 
         if prefer_urdu:
-            return "Ji bilkul, " + " aur ".join(parts_ur) + "."
-        return "Done: " + "; ".join(parts_en) + "."
+            ui_reply = "Ji bilkul, " + " aur ".join(parts_ur) + "."
+            ur_speech = "جی بالکل، " + " اور ".join(parts_ur_script) + "۔"
+            return ui_reply, ur_speech
+        en_reply = "Done: " + "; ".join(parts_en) + "."
+        return en_reply, en_reply
 
     if summary_data:
         traded = float(summary_data.get("total_kwh_traded", 0.0))
@@ -1088,15 +1224,34 @@ def _build_fallback_reply(
         masjid = float(summary_data.get("masjid_total_donated_kwh", 0.0))
         status = summary_data.get("grid_status", "NORMAL")
         if prefer_urdu:
-            return (
+            ui_reply = (
                 f"Abhi tak {traded:.2f} kWh bijli P2P trade hui hai, Shop 4-B ne Rs. {saved:,.0f} "
                 f"bachaye hain aur Masjid ko {masjid:.2f} kWh donate hua hai (grid status: {status})."
             )
-        return (
+            ur_speech = (
+                f"ابھی تک {traded:.1f} یونٹ بجلی پی ٹو پی ٹریڈ ہوئی ہے، شاپ 4 بی نے {saved:.0f} روپے "
+                f"بچائے ہیں اور مسجد کو {masjid:.1f} یونٹ عطیہ ہوئے ہیں۔"
+            )
+            return ui_reply, ur_speech
+        en_reply = (
             f"So far {traded:.2f} kWh has been traded P2P, Shop 4-B saved Rs. {saved:,.0f} vs grid, "
             f"and {masjid:.2f} kWh was donated to the Masjid (grid status: {status})."
         )
+        return en_reply, en_reply
 
     if prefer_urdu:
-        return "Command samajh aayi, lekin koi guardrail tabdeel nahi hua."
-    return "Command received; no guardrail changes were needed."
+        return (
+            "Command samajh aayi, lekin koi guardrail tabdeel nahi hua.",
+            "کمانڈ سمجھ آ گئی ہے، لیکن کسی گارڈ ریل میں تبدیلی کی ضرورت نہیں تھی۔",
+        )
+    en_noop = "Command received; no guardrail changes were needed."
+    return en_noop, en_noop
+
+
+def _build_fallback_reply(
+    prefer_urdu: bool,
+    updated_guardrails: Dict[str, Any],
+    summary_data: Optional[Dict[str, Any]],
+) -> str:
+    ui_reply, _ = _build_fallback_reply_pair(prefer_urdu, updated_guardrails, summary_data)
+    return ui_reply

@@ -133,7 +133,7 @@ Base URL (local): `http://localhost:8000`
 ### `GET /health`
 - **Response (`200 OK`):**
   ```json
-  { "status": "ok", "service": "echogrid-api", "weather_provider": "open-meteo" }
+  { "status": "ok", "service": "echogrid-api", "weather_provider": "open-meteo", "tts_enabled": true }
   ```
 
 ### `GET /api/weather?city=swabi`
@@ -295,16 +295,23 @@ Base URL (local): `http://localhost:8000`
 - **Request (`multipart/form-data`):**
   - Optional `audio`: audio file (Urdu / Roman Urdu / English)
   - Optional `text`: text command string
+  - Optional `tts_enabled`: boolean (default `true`; set `false` to skip server-side TTS synthesis)
   *(At least one of `audio` or `text` must be provided.)*
-- **Behavior:** Uses Gemini native audio/text tool-calling to parse Urdu/Roman Urdu/English commands and updates Firebase guardrails.
+- **Behavior:** Uses Whisper + LLM tool-calling to parse Urdu/Roman Urdu/English commands, updates Firebase guardrails, generates a bilingual reply (with native Urdu script `speech_text` for Urdu/Roman Urdu pronunciation), and optionally synthesizes a spoken MP3 reply via zero-key neural TTS (`edge-tts` with `gTTS` fallback).
 - **Response (`200 OK`):**
   ```json
   {
     "transcript": "Battery 40 percent se neeche mat bechna",
     "action_taken": "SET_MIN_BATTERY_GUARDRAIL",
-    "reply": "Min battery guardrail updated to 40.0% for House 14-A.",
+    "reply": "Ji bilkul, House 14-A ki battery reserve 40% set kar di hai.",
     "updated_guardrails": {
       "min_battery_guardrail": 40.0
-    }
+    },
+    "reply_language": "ur",
+    "speech_text": "جی بالکل، ہاؤس 14 اے کی بیٹری ریزرو 40 فیصد پر سیٹ کر دی گئی ہے۔",
+    "audio_base64": "<optional base64 MP3 or null>",
+    "audio_mime_type": "audio/mpeg",
+    "tts_provider": "edge-tts"
   }
   ```
+  *(Additive optional TTS keys: `reply_language` (`"ur" | "en"`), `speech_text`, `audio_base64`, `audio_mime_type` (`"audio/mpeg" | null`), and `tts_provider` (`"edge-tts" | "gtts" | "browser-fallback" | "disabled"`). Existing keys `transcript`, `action_taken`, `reply`, and `updated_guardrails` are 100% preserved.)*

@@ -908,8 +908,8 @@ class MicrogridOrchestrator:
             state, profile, active_scenario, weather_snapshot=weather_snapshot
         )
         p_tel = prosumer_meta["telemetry"]
-        weather = profile["weather"]
-        if weather["status"] == "live" and weather.get("solar_adjustment_factor") is not None:
+        weather = profile.get("weather")
+        if isinstance(weather, dict) and weather.get("status") == "live" and weather.get("solar_adjustment_factor") is not None:
             weather_message = (
                 f"[weather={weather['location']} forecast={weather['solar_forecast_time']} "
                 f"cloud={weather['solar_forecast_cloud_cover_pct']:.0f}% "
@@ -917,10 +917,18 @@ class MicrogridOrchestrator:
                 f"solar_scale={weather['solar_adjustment_factor']:.2f} "
                 f"solar={weather['adjusted_solar_kw']:.2f}kW/{weather['baseline_solar_kw']:.2f}kW baseline]"
             )
-        elif weather["status"] == "live":
+        elif isinstance(weather, dict) and weather.get("status") == "live":
             weather_message = (
                 f"[weather={weather['location']} current reading live; forecast for {sim_time} unavailable; "
                 f"deterministic solar profile retained]"
+            )
+        elif isinstance(weather_snapshot, dict):
+            weather_message = (
+                f"[weather={weather_snapshot.get('city_label', weather_location)} "
+                f"{float(weather_snapshot.get('irradiance_wm2', 0.0)):.0f}W/m2 "
+                f"cloud={float(weather_snapshot.get('cloud_cover_pct', 0.0)):.0f}% "
+                f"trend={weather_snapshot.get('trend', 'STABLE')} "
+                f"source={weather_snapshot.get('source', 'synthetic-fallback')}]"
             )
         else:
             weather_message = "[weather=unavailable; deterministic solar profile retained]"

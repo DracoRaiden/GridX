@@ -17,6 +17,9 @@ TRANSFORMER_CAP_PCT: float = 80.0
 GridStatus = Literal["NORMAL", "WARNING", "CRITICAL", "THROTTLED", "ISOLATED"]
 ActiveScenario = Literal["NONE", "CLOUD_DROP", "PEAK_SPIKE", "KUNDA_THEFT", "MASJID_MODE"]
 ScenarioType = Literal["CLOUD_DROP", "PEAK_SPIKE", "KUNDA_THEFT", "MASJID_MODE", "CLEAR"]
+CityKey = Literal["swabi", "peshawar", "islamabad", "lahore"]
+WeatherTrend = Literal["RISING", "DROPPING", "STABLE"]
+WeatherSource = Literal["open-meteo-live", "clear-sky-demo", "synthetic-fallback"]
 WeatherLocation = Literal["Swabi", "Peshawar", "Lahore", "Islamabad"]
 CityKey = Literal["swabi", "peshawar", "lahore", "islamabad"]
 WeatherTrend = Literal["DROPPING", "RISING", "STABLE"]
@@ -180,6 +183,7 @@ class HealthResponse(BaseModel):
     llm_provider: str = "groq"
     groq_configured: bool = False
     weather_provider: str = "open-meteo"
+    tts_enabled: bool = True
     llm_metrics: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -282,3 +286,8 @@ class VoiceCommandResponse(BaseModel):
     action_taken: str
     reply: str
     updated_guardrails: Dict[str, Union[float, int, str, bool]] = Field(default_factory=dict)
+    reply_language: Literal["ur", "en"] = "en"
+    speech_text: Optional[str] = None
+    audio_base64: Optional[str] = None
+    audio_mime_type: Optional[str] = None
+    tts_provider: Optional[str] = None

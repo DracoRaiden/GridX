@@ -22,6 +22,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import struct
 import sys
 from types import SimpleNamespace
@@ -72,6 +73,7 @@ from orchestrator import GridGuardianAgent  # noqa: E402
 import physics  # noqa: E402
 from samples import get_sample_bill  # noqa: E402
 from schemas import FirebaseRootState, build_initial_firebase_state  # noqa: E402
+import tts_service  # noqa: E402
 import weather_service  # noqa: E402
 
 
@@ -1029,9 +1031,121 @@ def test_g_realtime_weather_grounding(client: TestClient) -> Dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# TEST H: Two-Way Neural TTS & Bilingual Script Verification
+# ---------------------------------------------------------------------------
+
+
+def test_h_two_way_neural_tts_and_bilingual_script(client: TestClient) -> Dict[str, Any]:
+    os.environ["USE_MOCK_AGENTS"] = "true"
+    os.environ["USE_LIVE_WEATHER"] = "false"
+    os.environ["ENABLE_TTS"] = "true"
+    tts_service.clear_tts_cache()
+
+    # H1. Direct Urdu neural TTS synthesis
+    ur_text = "بیٹری 40 فیصد پر سیٹ ہو گئی ہے۔"
+    ur_res = tts_service.synthesize_speech(ur_text, lang="ur")
+    assert ur_res["audio_mime_type"] == "audio/mpeg", f"Expected audio/mpeg for Urdu TTS, got {ur_res}"
+    assert ur_res["tts_provider"] in {"edge-tts", "gtts"}, f"Unexpected Urdu TTS provider: {ur_res}"
+    assert isinstance(ur_res["audio_base64"], str) and len(ur_res["audio_base64"]) > 100
+    ur_mp3_bytes = base64.b64decode(ur_res["audio_base64"])
+    assert len(ur_mp3_bytes) > 1000, f"Expected Urdu MP3 > 1000 bytes, got {len(ur_mp3_bytes)}"
+
+    # H2. Direct English neural TTS synthesis + LRU cache hit on second identical call
+    en_text = "Your shop limit is updated to 42 rupees."
+    stats_before = tts_service.get_tts_cache_stats()
+    en_res_1 = tts_service.synthesize_speech(en_text, lang="en")
+    assert en_res_1["audio_mime_type"] == "audio/mpeg", f"Expected audio/mpeg for English TTS, got {en_res_1}"
+    assert en_res_1["tts_provider"] in {"edge-tts", "gtts"}, f"Unexpected English TTS provider: {en_res_1}"
+    assert isinstance(en_res_1["audio_base64"], str) and len(en_res_1["audio_base64"]) > 100
+    en_mp3_bytes = base64.b64decode(en_res_1["audio_base64"])
+    assert len(en_mp3_bytes) > 1000, f"Expected English MP3 > 1000 bytes, got {len(en_mp3_bytes)}"
+
+    with patch("tts_service._synthesize_edge_tts", side_effect=AssertionError("Should hit LRU cache")), patch(
+        "tts_service._synthesize_gtts", side_effect=AssertionError("Should hit LRU cache")
+    ):
+        en_res_2 = tts_service.synthesize_speech(en_text, lang="en")
+    assert en_res_2 == en_res_1, "Second identical call must return cached TTS payload"
+    stats_after = tts_service.get_tts_cache_stats()
+    assert stats_after["hits"] == stats_before["hits"] + 1, (
+        f"Expected LRU cache hit count to increment, got {stats_before} -> {stats_after}"
+    )
+
+    # H3. Automatic failover from edge-tts exception to gTTS
+    failover_text = "Failover check for Echo Grid voice."
+    with patch("tts_service.edge_tts.Communicate", side_effect=RuntimeError("Simulated edge-tts error")):
+        gtts_res = tts_service.synthesize_speech(failover_text, lang="en")
+    assert gtts_res["tts_provider"] == "gtts", f"Expected gtts failover, got {gtts_res}"
+    assert gtts_res["audio_mime_type"] == "audio/mpeg"
+    assert isinstance(gtts_res["audio_base64"], str) and len(gtts_res["audio_base64"]) > 100
+    gtts_mp3_bytes = base64.b64decode(gtts_res["audio_base64"])
+    assert len(gtts_mp3_bytes) > 1000, f"Expected gTTS MP3 > 1000 bytes, got {len(gtts_mp3_bytes)}"
+
+    # H4. POST /api/agent/voice-command with Roman Urdu -> reply_language='ur', Urdu-script speech_text, valid MP3
+    assert client.post("/api/sim/reset", json={}).status_code == 200
+    ur_cmd = "Meri battery 40 percent rakho"
+    ur_api_resp = client.post("/api/agent/voice-command", data={"text": ur_cmd})
+    assert ur_api_resp.status_code == 200, f"Roman Urdu voice-command failed: {ur_api_resp.text}"
+    ur_api = ur_api_resp.json()
+    assert ur_api["transcript"] == ur_cmd
+    assert ur_api["action_taken"] == "SET_MIN_BATTERY_GUARDRAIL"
+    assert ur_api["updated_guardrails"].get("min_battery_guardrail") == 40.0
+    assert ur_api["reply_language"] == "ur", f"Expected reply_language='ur', got {ur_api}"
+    assert isinstance(ur_api.get("speech_text"), str) and re.search(r"[\u0600-\u06FF]", ur_api["speech_text"]), (
+        f"Expected native Urdu script in speech_text, got: {ur_api.get('speech_text')!r}"
+    )
+    assert ur_api["audio_mime_type"] == "audio/mpeg", f"Expected audio/mpeg from API, got {ur_api.get('audio_mime_type')}"
+    assert isinstance(ur_api.get("audio_base64"), str) and len(ur_api["audio_base64"]) > 100
+    api_ur_mp3_bytes = base64.b64decode(ur_api["audio_base64"])
+    assert len(api_ur_mp3_bytes) > 1000, f"Expected API Urdu MP3 > 1000 bytes, got {len(api_ur_mp3_bytes)}"
+
+    # H5. POST /api/agent/voice-command with English + tts_enabled="false" -> disabled, no audio
+    en_cmd = "Set shop max buy price to 42 rupees"
+    en_api_resp = client.post(
+        "/api/agent/voice-command",
+        data={"text": en_cmd, "tts_enabled": "false"},
+    )
+    assert en_api_resp.status_code == 200, f"English voice-command (tts_enabled=false) failed: {en_api_resp.text}"
+    en_api = en_api_resp.json()
+    assert en_api["transcript"] == en_cmd
+    assert en_api["updated_guardrails"].get("max_buy_price_pkr") == 42.0
+    assert en_api["reply_language"] == "en", f"Expected reply_language='en', got {en_api}"
+    assert en_api["tts_provider"] == "disabled", f"Expected tts_provider='disabled', got {en_api}"
+    assert en_api["audio_base64"] is None
+    assert en_api["audio_mime_type"] is None
+
+    # H6. Verify /health exposes tts_enabled=True
+    health_resp = client.get("/health")
+    assert health_resp.status_code == 200
+    assert health_resp.json().get("tts_enabled") is True
+
+    tts_summary = {
+        "urdu_direct_provider": ur_res["tts_provider"],
+        "urdu_direct_mp3_bytes": len(ur_mp3_bytes),
+        "english_direct_provider": en_res_1["tts_provider"],
+        "english_direct_mp3_bytes": len(en_mp3_bytes),
+        "gtts_failover_provider": gtts_res["tts_provider"],
+        "gtts_failover_mp3_bytes": len(gtts_mp3_bytes),
+        "api_urdu_provider": ur_api["tts_provider"],
+        "api_urdu_mp3_bytes": len(api_ur_mp3_bytes),
+        "api_urdu_speech_text": ur_api["speech_text"],
+        "lru_cache_stats": tts_service.get_tts_cache_stats(),
+    }
+    print(
+        "[TEST H PASS] Two-Way Neural TTS & Bilingual Script | "
+        f"UR={ur_res['tts_provider']} ({len(ur_mp3_bytes)} B), "
+        f"EN={en_res_1['tts_provider']} ({len(en_mp3_bytes)} B, LRU hit OK), "
+        f"failover={gtts_res['tts_provider']} ({len(gtts_mp3_bytes)} B), "
+        f"API UR={ur_api['tts_provider']} ({len(api_ur_mp3_bytes)} B), "
+        "API EN tts_enabled=false -> disabled"
+    )
+    return tts_summary
+
+
 def main() -> None:
     original_mock_env = os.environ.get("USE_MOCK_AGENTS")
     original_live_weather_env = os.environ.get("USE_LIVE_WEATHER")
+    original_tts_env = os.environ.get("ENABLE_TTS")
     client = TestClient(app)
     try:
         summary_24h = test_a_full_48_step_stress(client)
@@ -1040,6 +1154,7 @@ def main() -> None:
         test_d_concurrency_race_condition(client)
         test_e_hygiene_silence_and_unit_invariants(client)
         weather_summary = test_g_realtime_weather_grounding(client)
+        tts_summary = test_h_two_way_neural_tts_and_bilingual_script(client)
         live_summary = test_f_live_groq_sanity_check(client)
 
         # Leave simulation in clean reset state at 06:00 (Swabi) after tests complete
@@ -1051,9 +1166,11 @@ def main() -> None:
         print(json.dumps(summary_24h, indent=2))
         print("\n=== LIVE SWABI WEATHER READING (TEST G) ===")
         print(json.dumps(weather_summary, indent=2))
+        print("\n=== TWO-WAY NEURAL TTS SUMMARY (TEST H) ===")
+        print(json.dumps(tts_summary, indent=2, ensure_ascii=False))
         print("\n=== LIVE GROQ SANITY CHECK (TEST F) ===")
         print(json.dumps(live_summary, indent=2))
-        print("\nALL BACKEND MILESTONE 4 + WEATHER TESTS PASSED (100%).")
+        print("\nALL BACKEND MILESTONE 4 + WEATHER + TTS TESTS PASSED (100%).")
     finally:
         if original_mock_env is None:
             os.environ.pop("USE_MOCK_AGENTS", None)
@@ -1063,6 +1180,10 @@ def main() -> None:
             os.environ.pop("USE_LIVE_WEATHER", None)
         else:
             os.environ["USE_LIVE_WEATHER"] = original_live_weather_env
+        if original_tts_env is None:
+            os.environ.pop("ENABLE_TTS", None)
+        else:
+            os.environ["ENABLE_TTS"] = original_tts_env
 
 
 if __name__ == "__main__":

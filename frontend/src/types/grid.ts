@@ -156,6 +156,7 @@ export interface HealthResponse {
   status: string;
   service: string;
   weather_provider?: string;
+  tts_enabled?: boolean;
 }
 
 export interface SupportedCityInfo {
@@ -252,6 +253,15 @@ export interface BillAuditResponse {
   summary: string;
   target_house: "house_a" | "house_b";
   digital_twin_profile: DigitalTwinProfile;
+  role?: HouseRole;
+  consumer_name?: string;
+  monthly_units_kwh?: number;
+  peak_tariff_pkr?: number;
+  current_net_billing_income_pkr?: number | null;
+  echogrid_projected_income_pkr?: number | null;
+  current_grid_cost_pkr?: number | null;
+  echogrid_projected_cost_pkr?: number | null;
+  monthly_net_gain_pkr?: number;
 }
 
 export interface VoiceCommandResponse {
@@ -259,4 +269,9 @@ export interface VoiceCommandResponse {
   action_taken: string;
   reply: string;
   updated_guardrails: Record<string, number | string | boolean>;
+  reply_language?: "ur" | "en";
+  speech_text?: string | null;
+  audio_base64?: string | null;
+  audio_mime_type?: string | null;
+  tts_provider?: string | null;
 }

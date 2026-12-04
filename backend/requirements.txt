@@ -8,3 +8,5 @@ python-multipart
 pandas
 numpy
 Pillow
+edge-tts
+gTTS

@@ -12,11 +12,39 @@ import type {
   WeatherResponse,
 } from "@/types/grid";
 
-const API_BASE_URL =
-  (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(
-    /\/+$/,
-    ""
-  );
+function resolveApiBaseUrl(raw?: string): string {
+  const trimmed = (raw || "").trim().replace(/^["']|["']$/g, "");
+  if (!trimmed) {
+    return "http://localhost:8000";
+  }
+  // Guard against accidentally pasted Markdown links like [https://real.onrender.com](https://...)
+  const mdMatch = trimmed.match(/^\[(https?:\/\/[^\]\s]+)\]\((https?:\/\/[^)\s]+)\)$/i);
+  const candidate = mdMatch ? mdMatch[1] : trimmed;
+  return candidate.replace(/\/+$/, "");
+}
+
+const API_BASE_URL = resolveApiBaseUrl(process.env.NEXT_PUBLIC_API_URL);
+
+function formatApiErrorDetail(status: number, path: string, rawText: string): string {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return `API ${status} on ${path}`;
+  }
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed) as { detail?: unknown };
+      if (typeof parsed.detail === "string" && parsed.detail.trim()) {
+        return parsed.detail.trim();
+      }
+    } catch {
+      // Fall through to plain text formatting
+    }
+  }
+  if (/^<!doctype\s+html|^<html/i.test(trimmed)) {
+    return `API ${status} on ${path} (${API_BASE_URL}): received HTML instead of FastAPI JSON. Verify NEXT_PUBLIC_API_URL points to the FastAPI backend.`;
+  }
+  return `API ${status} on ${path}: ${trimmed.slice(0, 240)}`;
+}
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
@@ -25,8 +53,8 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   if (!response.ok) {
-    const detail = await response.text().catch(() => response.statusText);
-    throw new Error(`API ${response.status} on ${path}: ${detail}`);
+    const rawDetail = await response.text().catch(() => response.statusText);
+    throw new Error(formatApiErrorDetail(response.status, path, rawDetail));
   }
 
   return (await response.json()) as T;
@@ -132,10 +160,15 @@ export function getAudioFilename(blob: Blob): string {
   }
 }
 
-export function sendVoiceCommand(params: {
-  audio?: Blob | File;
-  text?: string;
-}): Promise<VoiceCommandResponse> {
+export function sendVoiceCommand(
+  params: {
+    audio?: Blob | File;
+    text?: string;
+    ttsEnabled?: boolean;
+    signal?: AbortSignal;
+  },
+  ttsEnabled = true
+): Promise<VoiceCommandResponse> {
   const formData = new FormData();
   if (params.audio) {
     formData.append("audio", params.audio, getAudioFilename(params.audio));
@@ -143,8 +176,11 @@ export function sendVoiceCommand(params: {
   if (params.text) {
     formData.append("text", params.text);
   }
+  const resolvedTtsEnabled = params.ttsEnabled ?? ttsEnabled;
+  formData.append("tts_enabled", String(resolvedTtsEnabled));
   return requestJson<VoiceCommandResponse>("/api/agent/voice-command", {
     method: "POST",
     body: formData,
+    signal: params.signal,
   });
 }

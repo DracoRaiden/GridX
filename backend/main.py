@@ -51,6 +51,7 @@ from schemas import (  # noqa: E402
     VoiceCommandResponse,
     WeatherLocation,
     WeatherResponse,
+    WeatherSnapshot,
     build_initial_firebase_state,
 )
 import weather_service  # noqa: E402
@@ -139,6 +140,7 @@ def health() -> HealthResponse:
         llm_provider="groq",
         groq_configured=bool(os.getenv("GROQ_API_KEY")),
         weather_provider="open-meteo",
+        tts_enabled=os.getenv("ENABLE_TTS", "true").strip().lower() != "false",
         llm_metrics=llm_client.get_metrics(),
     )
 
@@ -366,6 +368,7 @@ async def agent_bill_scan(
 async def agent_voice_command(
     audio: Optional[UploadFile] = File(default=None),
     text: Optional[str] = Form(default=None),
+    tts_enabled: bool = Form(default=True),
 ) -> VoiceCommandResponse:
     clean_text = text.strip() if text and text.strip() else None
 
@@ -401,6 +404,7 @@ async def agent_voice_command(
                 clean_text,
                 orchestrator,
                 content_type=audio_content_type,
+                tts_enabled=tts_enabled,
             )
 
     try:

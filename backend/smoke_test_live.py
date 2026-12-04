@@ -269,10 +269,20 @@ def main(argv: List[str]) -> int:
         missing_voice = REQUIRED_VOICE_KEYS - set(voice_json.keys())
         assert not missing_voice, f"voice-command missing keys: {sorted(missing_voice)}"
         assert isinstance(voice_json.get("updated_guardrails"), dict), "updated_guardrails must be a dict"
+        assert voice_json.get("reply_language") == "ur", (
+            f"Expected reply_language='ur', got {voice_json.get('reply_language')!r}"
+        )
+        tts_provider = voice_json.get("tts_provider")
+        audio_b64 = voice_json.get("audio_base64")
+        has_audio = isinstance(audio_b64, str) and len(audio_b64) > 0
+        assert has_audio or tts_provider == "browser-fallback", (
+            f"Expected non-empty audio_base64 or browser-fallback, got provider={tts_provider!r}"
+        )
         return (
             f"bill={bill_json.get('utility_provider')} "
             f"(save Rs {bill_json.get('estimated_echogrid_monthly_savings_pkr')}), "
-            f"voice={voice_json.get('action_taken')}"
+            f"voice={voice_json.get('action_taken')} "
+            f"(lang={voice_json.get('reply_language')}, tts={tts_provider})"
         )
 
     # 8. Live Open-Meteo Weather & City Switch (GET /api/weather + POST /api/sim/location)

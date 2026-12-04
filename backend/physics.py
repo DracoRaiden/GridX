@@ -343,13 +343,20 @@ def step_microgrid_deterministic(
     active_scenario = str(grid.get("active_scenario", "NONE") or "NONE")
 
     if profile_override is None:
-        base_profile = apply_digital_twin_profile(state, get_step_profile(new_step_index))
-        profile, scenario_leak_kw = apply_scenario_modifiers(base_profile, active_scenario)
+        built_profile, built_leak_kw, weather_snapshot = build_step_profile_with_weather(
+            next_state, new_step_index, active_scenario
+        )
+        profile = apply_digital_twin_profile(state, built_profile)
+        profile["weather_snapshot"] = weather_snapshot
+        effective_leak_kw = (
+            built_leak_kw if injected_leak_kw is None else float(injected_leak_kw)
+        )
     else:
         profile = copy.deepcopy(profile_override)
         _, scenario_leak_kw = apply_scenario_modifiers(profile, active_scenario)
-    if injected_leak_kw is None:
-        injected_leak_kw = scenario_leak_kw
+        effective_leak_kw = (
+            scenario_leak_kw if injected_leak_kw is None else float(injected_leak_kw)
+        )
 
     sim_time = str(profile["sim_time"])
     wapda_tariff = float(profile["wapda_tariff_pkr"])
@@ -361,7 +368,7 @@ def step_microgrid_deterministic(
     house_b_load_kw = float(profile["house_b_load_kw"])
 
     house_a_net_kw = house_a_solar_kw - house_a_load_kw
-    kirchhoff = run_kirchhoff_check(house_a_net_kw, house_b_load_kw, injected_leak_kw)
+    kirchhoff = run_kirchhoff_check(house_a_net_kw, house_b_load_kw, effective_leak_kw)
 
     # House A battery state (single update per step, strictly clamped [0, 100])
     batt_a_pct = max(0.0, min(100.0, float(house_a.get("battery_pct", 50.0))))
