@@ -73,13 +73,50 @@ export function scanBill(params: {
   });
 }
 
+const VALID_AUDIO_EXTENSIONS = [".webm", ".wav", ".mp4", ".m4a", ".ogg", ".mp3"] as const;
+
+export function getAudioFilename(blob: Blob): string {
+  const maybeFileName =
+    "name" in blob && typeof (blob as File).name === "string"
+      ? (blob as File).name.trim()
+      : "";
+  if (maybeFileName) {
+    const lowerName = maybeFileName.toLowerCase();
+    if (
+      lowerName !== "blob" &&
+      VALID_AUDIO_EXTENSIONS.some((ext) => lowerName.endsWith(ext))
+    ) {
+      return maybeFileName;
+    }
+  }
+
+  const baseMime = (blob.type || "").split(";")[0].trim().toLowerCase();
+  switch (baseMime) {
+    case "audio/webm":
+      return "command.webm";
+    case "audio/mp4":
+    case "audio/x-m4a":
+      return "command.mp4";
+    case "audio/ogg":
+      return "command.ogg";
+    case "audio/wav":
+    case "audio/wave":
+      return "command.wav";
+    case "audio/mpeg":
+    case "audio/mp3":
+      return "command.mp3";
+    default:
+      return "command.webm";
+  }
+}
+
 export function sendVoiceCommand(params: {
   audio?: Blob | File;
   text?: string;
 }): Promise<VoiceCommandResponse> {
   const formData = new FormData();
   if (params.audio) {
-    formData.append("audio", params.audio);
+    formData.append("audio", params.audio, getAudioFilename(params.audio));
   }
   if (params.text) {
     formData.append("text", params.text);

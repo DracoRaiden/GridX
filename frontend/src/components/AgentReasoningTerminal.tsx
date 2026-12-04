@@ -16,7 +16,7 @@ export default function AgentReasoningTerminal({ logs }: { logs: AgentLog[] }) {
       <div className="h-[286px] overflow-y-auto p-3 font-mono text-[10px]">
         {visible.length === 0 ? <div className="grid h-full place-items-center text-center solis-muted"><p>Click Step +30m or Auto-Play to watch the agents negotiate live.</p></div> : visible.map((log, i) => {
           const agentClass = log.agent === "PROSUMER" ? "bg-emerald-500/10 text-emerald-500" : log.agent === "CONSUMER" ? "bg-cyan-500/10 text-cyan-500" : "bg-violet-500/10 text-violet-500";
-          return <div key={`${log.time}-${log.action}-${i}`} className="grid grid-cols-[42px_110px_88px_1fr] gap-2 border-b py-2 leading-5" style={{ borderColor: "var(--solis-border)" }}><span className="solis-muted">{log.time}</span><span className={`h-fit w-fit rounded px-1.5 ${agentClass}`}>{log.agent}</span><span className="text-orange-500">{log.action}</span><span>{log.message}</span></div>;
+          return <div key={log.id ?? `${log.time}-${log.action}-${i}`} className="grid grid-cols-[42px_110px_88px_1fr] gap-2 border-b py-2 leading-5" style={{ borderColor: "var(--solis-border)" }}><span className="solis-muted">{log.time}</span><span className={`h-fit w-fit rounded px-1.5 ${agentClass}`}>{log.agent}</span><span className="text-orange-500">{log.action}</span><span>{log.message}</span></div>;
         })}
       </div>
     </section>

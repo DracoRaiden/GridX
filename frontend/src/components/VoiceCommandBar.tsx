@@ -42,7 +42,7 @@ export default function VoiceCommandBar({ notify }: { notify: (message: string, 
       recorder.ondataavailable = event => { if (event.data.size) chunksRef.current.push(event.data); };
       recorder.onstop = async () => {
         stream.getTracks().forEach(track => track.stop());
-        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || mimeType || "audio/webm" });
         setLoading(true);
         try { const data = await sendVoiceCommand({ audio: blob }); setResponse(data); notify("Audio command processed"); }
         catch (error) { notify(error instanceof Error ? error.message : "Audio command failed", "error"); }

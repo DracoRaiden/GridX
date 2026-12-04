@@ -57,6 +57,7 @@ from llm_client import (  # noqa: E402
     ModelRateLimiter,
     VISION_IMAGE_TOKEN_COST,
     llm_client,
+    normalize_audio_filename,
     optimize_image_for_vision,
 )
 from main import app  # noqa: E402
@@ -541,7 +542,7 @@ def test_e_hygiene_silence_and_unit_invariants(client: TestClient) -> None:
     assert near_zero is True and dur is not None and dur < 1.0
 
     fake_hallucinating_llm = SimpleNamespace(
-        transcribe_audio=lambda audio_bytes, filename="command.wav": "Thank you.",
+        transcribe_audio=lambda audio_bytes, filename="command.wav", content_type=None: "Thank you.",
         run_tool_loop=lambda **kwargs: None,
         primary_model=DEFAULT_PRIMARY_MODEL,
     )
@@ -551,6 +552,13 @@ def test_e_hygiene_silence_and_unit_invariants(client: TestClient) -> None:
         raise AssertionError("Expected ValueError for Whisper silence hallucination 'Thank you.'")
     except ValueError as exc:
         assert "no speech detected" in str(exc).lower()
+
+    # E3b. Audio filename normalization for Groq Whisper (Chrome/Edge/Safari 'blob' guard)
+    assert normalize_audio_filename("blob", "audio/webm;codecs=opus") == "command.webm"
+    assert normalize_audio_filename("blob", "audio/mp4") == "command.mp4"
+    assert normalize_audio_filename(None, None) == "command.webm"
+    assert normalize_audio_filename("voice.wav", "audio/wav") == "voice.wav"
+    assert normalize_audio_filename("clip.bin", "audio/ogg;codecs=opus") == "command.ogg"
 
     # E4. Invalid MIME type on /api/agent/bill-scan -> HTTP 400
     resp_bad_mime = client.post(
@@ -633,6 +641,7 @@ def test_e_hygiene_silence_and_unit_invariants(client: TestClient) -> None:
     # 429 failover + Whisper failover + Vision 2048 TPM
     sleeps: List[float] = []
     whisper_models: List[str] = []
+    whisper_filenames: List[str] = []
 
     class FakeCompletions:
         def create(self, **kwargs: Any) -> Any:
@@ -656,6 +665,9 @@ def test_e_hygiene_silence_and_unit_invariants(client: TestClient) -> None:
         def create(self, **kwargs: Any) -> Any:
             model = kwargs["model"]
             whisper_models.append(model)
+            file_arg = kwargs.get("file")
+            if isinstance(file_arg, tuple) and file_arg:
+                whisper_filenames.append(str(file_arg[0]))
             if model == DEFAULT_WHISPER_MODEL:
                 raise _make_rate_limit_error("0.15", "https://api.groq.com/openai/v1/audio/transcriptions")
             return SimpleNamespace(text="Meri battery 40 percent kar do")
@@ -683,9 +695,10 @@ def test_e_hygiene_silence_and_unit_invariants(client: TestClient) -> None:
     assert resilient_client.get_metrics()["failovers"] >= 2
 
     tone_wav = _make_wav_bytes(duration_sec=0.5, sample_rate=16000, freq_hz=440.0, amplitude=3000)
-    transcript = resilient_client.transcribe_audio(tone_wav, filename="sample.wav")
+    transcript = resilient_client.transcribe_audio(tone_wav, filename="blob", content_type="audio/mp4")
     assert transcript == "Meri battery 40 percent kar do"
     assert whisper_models == [DEFAULT_WHISPER_MODEL, DEFAULT_WHISPER_MODEL, DEFAULT_WHISPER_FALLBACK_MODEL]
+    assert whisper_filenames == ["command.mp4", "command.mp4", "command.mp4"]
 
     # Guardian Kunda Hard Safety Invariant (LLM hallucinates approved=True -> Python blocks it)
     class HallucinatingGuardian:

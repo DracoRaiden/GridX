@@ -107,6 +107,7 @@ export interface ActiveTrade {
 }
 
 export interface AgentLog {
+  id?: string;
   time: string;
   agent: string;
   action: string;

@@ -283,6 +283,7 @@ async def agent_voice_command(
 
     audio_bytes: Optional[bytes] = None
     audio_filename: Optional[str] = None
+    audio_content_type: Optional[str] = None
     if audio is not None:
         audio_bytes = await audio.read(MAX_VOICE_AUDIO_BYTES + 1)
         if len(audio_bytes) > MAX_VOICE_AUDIO_BYTES:
@@ -294,6 +295,7 @@ async def agent_voice_command(
             audio_bytes = None
         else:
             audio_filename = audio.filename or "command.webm"
+            audio_content_type = audio.content_type
 
     if audio_bytes is None and not clean_text:
         raise HTTPException(
@@ -310,6 +312,7 @@ async def agent_voice_command(
                 audio_filename,
                 clean_text,
                 orchestrator,
+                content_type=audio_content_type,
             )
 
     try:

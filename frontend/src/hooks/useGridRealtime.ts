@@ -41,7 +41,16 @@ export function useGridRealtime() {
     subscriptions.push(onValue(ref(db, "active_trade"), snap => { if (snap.val()) setActiveTrade({ ...baselineTrade, ...snap.val() }); }));
     subscriptions.push(onValue(query(ref(db, "logs"), limitToLast(25)), snap => {
       const value = snap.val() as Record<string, AgentLog> | null;
-      if (value) setLogs(Object.values(value).filter(Boolean).sort((a, b) => `${b.time}${b.action}`.localeCompare(`${a.time}${a.action}`)).slice(0, 25));
+      if (!value) {
+        setLogs([]);
+        return;
+      }
+      const ordered = Object.entries(value)
+        .filter(([, entry]) => Boolean(entry))
+        .sort(([keyA], [keyB]) => keyB.localeCompare(keyA))
+        .slice(0, 25)
+        .map(([key, entry]) => ({ ...entry, id: key }));
+      setLogs(ordered);
     }));
     subscriptions.push(onValue(ref(db, ".info/connected"), snap => setFirebaseConnected(snap.val() === true)));
 
