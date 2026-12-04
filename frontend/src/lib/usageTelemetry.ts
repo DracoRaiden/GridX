@@ -58,7 +58,7 @@ export function formatIsoMonth(date: Date): string {
 export function parseIsoDate(iso: string): Date {
   const [y, m, d] = iso.split("-").map(Number);
   if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) {
-    return new Date();
+    return new Date(2026, 0, 1);
   }
   return new Date(y, m - 1, d);
 }

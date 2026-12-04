@@ -82,6 +82,11 @@ function isWeatherLocation(value: string | null): value is WeatherLocation {
   return WEATHER_LOCATIONS.some(location => location === value);
 }
 
+const STATIC_FALLBACK_NOW = new Date(2026, 0, 1, 12, 0, 0);
+const STATIC_FALLBACK_ISO = "2026-01-01";
+const STATIC_FALLBACK_WEEK_START = "2025-12-26";
+const STATIC_FALLBACK_MONTH = "2026-01";
+
 export default function DashboardPage() {
   const realtime = useGridRealtime();
   const syncedBill = useSyncedBill();
@@ -95,14 +100,15 @@ export default function DashboardPage() {
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [billOpen, setBillOpen] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(false);
-  const [clockNow, setClockNow] = useState<Date>(() => new Date());
+  const [clockNow, setClockNow] = useState<Date>(STATIC_FALLBACK_NOW);
+  const [clockHydrated, setClockHydrated] = useState(false);
   const todayIso = useMemo(() => formatIsoDate(clockNow), [clockNow]);
   const currentMonthIso = useMemo(() => formatIsoMonth(clockNow), [clockNow]);
   const [usageGranularity, setUsageGranularity] = useState<UsageGranularity>("day");
-  const [selectedDate, setSelectedDate] = useState<string>(() => formatIsoDate(new Date()));
-  const [rangeStart, setRangeStart] = useState<string>(() => addDaysIso(formatIsoDate(new Date()), -6));
-  const [rangeEnd, setRangeEnd] = useState<string>(() => formatIsoDate(new Date()));
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => formatIsoMonth(new Date()));
+  const [selectedDate, setSelectedDate] = useState<string>(STATIC_FALLBACK_ISO);
+  const [rangeStart, setRangeStart] = useState<string>(STATIC_FALLBACK_WEEK_START);
+  const [rangeEnd, setRangeEnd] = useState<string>(STATIC_FALLBACK_ISO);
+  const [selectedMonth, setSelectedMonth] = useState<string>(STATIC_FALLBACK_MONTH);
   const [toast, setToast] = useState<ToastState | null>(() =>
     isFirebaseConfigured ? null : { id: 0, type: "error", message: "Firebase is not configured; showing safe baseline telemetry." }
   );
@@ -141,8 +147,21 @@ export default function DashboardPage() {
   }, [realtime, notify]);
 
   useEffect(() => {
+    const now = new Date();
+    const today = formatIsoDate(now);
+    const frame = window.requestAnimationFrame(() => {
+      setClockNow(now);
+      setSelectedDate(today);
+      setRangeStart(addDaysIso(today, -6));
+      setRangeEnd(today);
+      setSelectedMonth(formatIsoMonth(now));
+      setClockHydrated(true);
+    });
     const ticker = window.setInterval(() => setClockNow(new Date()), 30000);
-    return () => window.clearInterval(ticker);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearInterval(ticker);
+    };
   }, []);
 
   useEffect(() => {
@@ -333,7 +352,9 @@ export default function DashboardPage() {
 
   const lastSyncDisplay = realtime.lastUpdatedAt
     ? new Date(realtime.lastUpdatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
-    : clockNow.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    : clockHydrated
+      ? clockNow.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+      : realtime.grid.sim_time;
 
   const handleStepDate = (direction: -1 | 1) => {
     if (usageGranularity === "day") {
