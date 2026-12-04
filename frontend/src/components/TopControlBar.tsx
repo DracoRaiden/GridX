@@ -27,6 +27,7 @@ interface Props {
   roleLabel: string;
   weatherLocation: WeatherLocation;
   onWeatherLocationChange: (location: WeatherLocation) => void;
+  onBillAuditComplete: (result: BillAuditResponse) => void;
   onBillSynced?: (audit: BillAuditResponse) => void;
 }
 
@@ -38,6 +39,7 @@ export default function TopControlBar({
   theme,
   onThemeToggle,
   roleLabel,
+  onBillAuditComplete,
   onBillSynced,
 }: Props) {
   const [apiStatus, setApiStatus] = useState<"checking" | "online" | "offline">("checking");
@@ -201,6 +203,7 @@ export default function TopControlBar({
         open={billOpen}
         onClose={() => setBillOpen(false)}
         notify={notify}
+        onAuditComplete={onBillAuditComplete}
         onSynced={onBillSynced}
       />
     </>

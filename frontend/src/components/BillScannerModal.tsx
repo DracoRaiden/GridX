@@ -29,6 +29,7 @@ interface BillScannerModalProps {
   onClose: () => void;
   notify: (message: string, type?: "success" | "error") => void;
   inline?: boolean;
+  onAuditComplete?: (result: BillAuditResponse) => void;
   onSynced?: (audit: BillAuditResponse) => void;
 }
 
@@ -37,6 +38,7 @@ export default function BillScannerModal({
   onClose,
   notify,
   inline = false,
+  onAuditComplete,
   onSynced,
 }: BillScannerModalProps) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -58,6 +60,7 @@ export default function BillScannerModal({
       const data = await scanBill(params);
       setResult(data);
       setStep(2);
+      onAuditComplete?.(data);
       notify("Bill audit complete — review your full breakdown");
     } catch (error) {
       notify(error instanceof Error ? error.message : "Bill scan failed", "error");
@@ -145,6 +148,9 @@ export default function BillScannerModal({
               <p className="text-sm font-bold">Join as a Resident / Audit Your Bill</p>
               <p className="text-[10px] solis-muted">
                 AI Vision OCR • 2026 NEPRA Net-Billing Savings Analyzer
+              </p>
+              <p className="mt-0.5 text-[9px] solis-muted">
+                Review your bill audit and estimated digital-twin profile.
               </p>
             </div>
           </div>
@@ -463,6 +469,20 @@ export default function BillScannerModal({
                   {result.recommended_guardrails.max_buy_price_pkr}
                 </p>
               </div>
+            </div>
+
+            <div className="rounded-xl border border-orange-500/25 bg-orange-500/5 p-4">
+              <div className="flex items-center gap-2 text-xs font-bold text-orange-400">
+                <Sparkles className="h-4 w-4" />
+                <span>Digital twin personalized automatically</span>
+              </div>
+              <p className="mt-2 text-[10px] leading-5 solis-muted">
+                {result.target_house === "house_a" ? "House 14-A" : "Plaza Shop 4-B"} •{" "}
+                {result.digital_twin_profile.system_kw.toFixed(1)} kW estimated solar •{" "}
+                {result.digital_twin_profile.daily_production_kwh.toFixed(1)} kWh/day production •{" "}
+                {result.digital_twin_profile.daily_consumption_kwh.toFixed(1)} kWh/day consumption.
+                These bill-derived estimates now configure the simulation profile.
+              </p>
             </div>
 
             {/* Visual Utility vs Echo-Grid Comparison */}

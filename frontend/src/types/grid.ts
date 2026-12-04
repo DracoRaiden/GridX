@@ -87,6 +87,7 @@ export interface ProsumerHouseState {
   wallet_pkr: number;
   wapda_baseline_pkr: number;
   masjid_donation_kwh: number;
+  digital_twin_profile?: DigitalTwinProfile | null;
 }
 
 export interface ConsumerHouseState {
@@ -98,6 +99,7 @@ export interface ConsumerHouseState {
   max_buy_price_pkr: number;
   wallet_pkr: number;
   saved_vs_grid_pkr: number;
+  digital_twin_profile?: DigitalTwinProfile | null;
 }
 
 export type HouseState = ProsumerHouseState | ConsumerHouseState;
@@ -227,6 +229,16 @@ export interface RecommendedGuardrails {
   max_buy_price_pkr: number;
 }
 
+export interface DigitalTwinProfile {
+  system_kw: number;
+  daily_production_kwh: number;
+  daily_consumption_kwh: number;
+  utility_provider: string;
+  billing_month: string;
+  source: "bill_estimate";
+  updated_at: string;
+}
+
 export interface BillAuditResponse {
   utility_provider: string;
   billing_month: string;
@@ -239,6 +251,8 @@ export interface BillAuditResponse {
   estimated_echogrid_monthly_savings_pkr: number;
   recommended_guardrails: RecommendedGuardrails;
   summary: string;
+  target_house: "house_a" | "house_b";
+  digital_twin_profile: DigitalTwinProfile;
   role?: HouseRole;
   consumer_name?: string;
   monthly_units_kwh?: number;
@@ -248,7 +262,6 @@ export interface BillAuditResponse {
   current_grid_cost_pkr?: number | null;
   echogrid_projected_cost_pkr?: number | null;
   monthly_net_gain_pkr?: number;
-  target_house?: string;
 }
 
 export interface VoiceCommandResponse {

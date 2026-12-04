@@ -228,7 +228,7 @@ Base URL (local): `http://localhost:8000`
   ```json
   { "step_delta": 1, "weather_location": "Swabi" }
   ```
-- **Behavior:** Advances simulation by `30` minutes per step, runs `ProsumerAgent`, `ConsumerAgent`, and `GridGuardianAgent`, and writes updated state and logs to Firebase RTDB. `weather_location` is optional and defaults to `Swabi`; the matching hourly Open-Meteo forecast grounds House 14-A solar before agent decisions and deterministic settlement. If weather or the matching forecast is unavailable, the deterministic profile is retained.
+- **Behavior:** Advances simulation by `30` minutes per step, runs `ProsumerAgent`, `ConsumerAgent`, and `GridGuardianAgent`, and writes updated state and logs to Firebase RTDB. `weather_location` is optional and defaults to `Swabi`; the matching hourly Open-Meteo forecast grounds House 14-A solar before agent decisions and deterministic settlement. The ProsumerAgent also reserves forecast battery energy for the `18:00-22:00` Rs. 65/kWh peak, the `19:00-21:00` load-shedding window (modeled at Rs. 95/kWh diesel backup), and any upcoming Masjid pledge. During the outage, local P2P trades are settled before remaining demand uses the modeled diesel backup. If weather or the matching forecast is unavailable, the deterministic profile is retained.
 - **Response (`200 OK`):**
   ```json
   {
@@ -260,7 +260,7 @@ Base URL (local): `http://localhost:8000`
   - Optional `file`: uploaded electricity bill image
   - Optional `sample_id`: `"pesco_1"` | `"lesco_1"`
   *(At least one of `file` or `sample_id` must be provided.)*
-- **Behavior:** Uses Gemini Vision to audit the Pakistani electricity bill under 2026 net-billing rules, updates agent guardrails in Firebase, and returns structured audit JSON.
+- **Behavior:** Uses bill OCR to audit the Pakistani electricity bill under 2026 net-billing rules, updates agent guardrails and the target house's digital-twin profile in Firebase, and returns structured audit JSON. Daily consumption is estimated from monthly imported units divided by 30; prosumer daily production is estimated from imported plus exported units, and system size from production divided by 4.5 peak-sun-hours. The personalized profile scales the deterministic simulation and is also applied to the interactive day demo.
 - **Response (`200 OK`):**
   ```json
   {
@@ -276,6 +276,16 @@ Base URL (local): `http://localhost:8000`
     "recommended_guardrails": {
       "min_battery_guardrail": 35.0,
       "max_buy_price_pkr": 42.0
+    },
+    "target_house": "house_a",
+    "digital_twin_profile": {
+      "system_kw": 8.67,
+      "daily_production_kwh": 39.0,
+      "daily_consumption_kwh": 14.0,
+      "utility_provider": "PESCO",
+      "billing_month": "2026-06",
+      "source": "bill_estimate",
+      "updated_at": "2026-12-04T14:00:00+00:00"
     },
     "summary": "Structured audit explanation."
   }
