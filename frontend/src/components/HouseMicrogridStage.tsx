@@ -17,6 +17,7 @@ interface Props {
   firebaseConnected: boolean;
   onSelectNode: (id: string) => void;
   onZoomLevelChange: (level: ZoomLevel) => void;
+  hideZoomToggle?: boolean;
 }
 
 // House placement inside the 1000x440 stage (shared by the scene and the leader-line overlay).
@@ -53,7 +54,7 @@ function Callout({ className, label, value, detail, color = "text-orange-500" }:
   return <div className={`absolute z-10 rounded-xl border px-3 py-2 shadow-lg backdrop-blur-md ${className}`} style={{ background: "color-mix(in srgb, var(--solis-panel) 88%, transparent)", borderColor: "var(--solis-border)" }}><p className="flex items-center gap-1.5 text-[9px] solis-muted"><span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} />{label}</p><p className={`mt-1 font-mono text-lg font-bold ${color}`}>{value}</p><p className="text-[9px] solis-muted">{detail}</p></div>;
 }
 
-export default function HouseMicrogridStage({ grid, houses, trade, selectedNodeId, zoomLevel, firebaseConnected, onSelectNode, onZoomLevelChange }: Props) {
+export default function HouseMicrogridStage({ grid, houses, trade, selectedNodeId, zoomLevel, firebaseConnected, onSelectNode, onZoomLevelChange, hideZoomToggle = false }: Props) {
   const nodes = useMemo(() => getSocietyNodes(houses, grid), [houses, grid]);
   const visibleNodes = nodes.filter(node => node.source === "NEIGHBOR SYNC" || firebaseConnected);
   const selected = nodes.find(node => node.id === selectedNodeId) || nodes[0];
@@ -92,7 +93,7 @@ export default function HouseMicrogridStage({ grid, houses, trade, selectedNodeI
         </div>
         <div className="flex items-center gap-2">
           <span className="flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[9px] font-semibold solis-muted" style={{ borderColor: "var(--solis-border)" }}>{mode === "night" ? <Moon className="h-3 w-3 text-indigo-400" /> : <Sun className="h-3 w-3 text-orange-500" />}{grid.sim_time} • {mode === "night" ? "Night Mode" : mode === "dusk" ? "Golden Dusk" : mode === "dawn" ? "Dawn" : "Daytime"}</span>
-          {zoomLevel === "house" ? <button onClick={() => onZoomLevelChange("neighborhood")} className="solis-action flex items-center gap-1.5 rounded-lg px-3 py-2 text-[10px] font-bold"><ZoomOut className="h-3.5 w-3.5" />Zoom Out • Sector C Map</button> : <button onClick={() => onZoomLevelChange("house")} className="solis-action flex items-center gap-1.5 rounded-lg px-3 py-2 text-[10px] font-bold"><ZoomIn className="h-3.5 w-3.5" />Zoom In: {selected.name}</button>}
+          {!hideZoomToggle && (zoomLevel === "house" ? <button type="button" onClick={() => onZoomLevelChange("neighborhood")} className="solis-action flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-2 text-[10px] font-bold"><ZoomOut className="h-3.5 w-3.5" />Zoom Out • Sector C Map</button> : <button type="button" onClick={() => onZoomLevelChange("house")} className="solis-action flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-2 text-[10px] font-bold"><ZoomIn className="h-3.5 w-3.5" />Zoom In: {selected.name}</button>)}
         </div>
       </div>
 
@@ -120,7 +121,7 @@ export default function HouseMicrogridStage({ grid, houses, trade, selectedNodeI
           <div className="absolute bottom-3 left-3 z-10 flex flex-wrap gap-2 rounded-lg border px-3 py-2 text-[9px] solis-muted" style={{ borderColor: "var(--solis-border)", background: "var(--solis-panel)" }}><span className={firebaseConnected ? "text-emerald-500" : "text-amber-600"}>{firebaseConnected ? "● LIVE SYNC" : "● CONTRACT NODES OFFLINE"}</span><span className="text-cyan-500">● NEIGHBOR DEMO</span><span className="text-red-500">● KUNDA ALERT</span></div>
           {visibleNodes.map((node, index) => {
             const positions = ["left-[5%] top-[24%]", "right-[5%] top-[24%]", "right-[5%] bottom-[10%]", "left-[5%] bottom-[10%]", "left-[27%] top-[8%]", "right-[27%] top-[8%]"];
-            return <button key={node.id} onClick={() => { onSelectNode(node.id); onZoomLevelChange("house"); }} className={`group absolute z-10 w-[170px] rounded-xl border p-3 text-left shadow-lg transition duration-300 hover:-translate-y-1 hover:scale-[1.03] hover:border-orange-500 ${positions[index]} ${selectedNodeId === node.id ? "border-orange-500 ring-2 ring-orange-500/20" : ""}`} style={{ background: "var(--solis-panel)", borderColor: selectedNodeId === node.id ? "#f97316" : "var(--solis-border)" }}>
+            return <button type="button" key={node.id} onClick={() => { onSelectNode(node.id); onZoomLevelChange("house"); }} className={`group absolute z-10 w-[170px] cursor-pointer rounded-xl border p-3 text-left shadow-lg transition duration-300 hover:-translate-y-1 hover:scale-[1.03] hover:border-orange-500 ${positions[index]} ${selectedNodeId === node.id ? "border-orange-500 ring-2 ring-orange-500/20" : ""}`} style={{ background: "var(--solis-panel)", borderColor: selectedNodeId === node.id ? "#f97316" : "var(--solis-border)" }}>
               <span className={`absolute -right-1 -top-1 rounded-full px-1.5 py-0.5 text-[7px] font-black ${node.source === "LIVE SYNC" ? "bg-emerald-500 text-white" : "bg-cyan-600 text-white"}`}>{node.source === "LIVE SYNC" ? "LIVE" : "PEER"}</span>
               <span className="flex items-center justify-between"><House className="h-4 w-4 text-orange-500" /><span className="text-[8px] solis-muted">{node.nodeId}</span></span>
               <span className="mt-2 block text-[10px] font-bold">{node.name}</span><span className="block truncate text-[8px] solis-muted">{node.subtitle}</span>
@@ -128,7 +129,7 @@ export default function HouseMicrogridStage({ grid, houses, trade, selectedNodeI
               <span className="mt-1 block text-[8px] text-emerald-500">Battery {node.batteryPct.toFixed(0)}% • Click to zoom in</span>
             </button>;
           })}
-          <button onClick={() => onZoomLevelChange("house")} className="absolute bottom-3 right-3 z-10 flex items-center gap-1.5 rounded-lg bg-orange-500 px-3 py-2 text-[10px] font-bold text-white shadow"><ZoomIn className="h-3.5 w-3.5" />Zoom In: {selected.name}</button>
+          <button type="button" onClick={() => onZoomLevelChange("house")} className="absolute bottom-3 right-3 z-10 flex cursor-pointer items-center gap-1.5 rounded-lg bg-orange-500 px-3 py-2 text-[10px] font-bold text-white shadow"><ZoomIn className="h-3.5 w-3.5" />Zoom In: {selected.name}</button>
         </>}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5 text-[9px] solis-muted" style={{ borderColor: "var(--solis-border)" }}>

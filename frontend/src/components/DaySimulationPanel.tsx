@@ -125,7 +125,7 @@ export default function DaySimulationPanel({ notify, digitalTwinProfile, onDigit
           <section aria-labelledby="profile-title" className="space-y-4">
             <div className="flex items-center justify-between gap-3">
               <div><h3 id="profile-title" className="text-sm font-bold">1. Set up a household</h3><p className="mt-1 text-[10px] solis-muted">{inputSource}</p></div>
-              <button onClick={useDemoValues} className="rounded-lg border px-3 py-2 text-[10px] font-semibold hover:border-orange-500/40 hover:text-orange-500" style={{ borderColor: "var(--solis-border)" }}>Use demo values</button>
+              <button type="button" onClick={useDemoValues} className="cursor-pointer rounded-lg border px-3 py-2 text-[10px] font-semibold hover:border-orange-500/40 hover:text-orange-500" style={{ borderColor: "var(--solis-border)" }}>Use demo values</button>
             </div>
             <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-1">
               {([
@@ -145,16 +145,16 @@ export default function DaySimulationPanel({ notify, digitalTwinProfile, onDigit
             <p className="text-[9px] leading-4 solis-muted">Bill import estimates daily use/export from monthly totals ÷ 30. The solar size is an estimate based on 4.5 kWh per kW per day. Review and edit before running.</p>
             <div className="flex flex-wrap gap-2">
               <input ref={fileInput} type="file" accept="image/*,.pdf" className="sr-only" onChange={event => { const file = event.target.files?.[0]; if (file) void importBill(file); }} />
-              <button onClick={() => fileInput.current?.click()} disabled={billLoading} className="flex items-center gap-2 rounded-lg border px-3 py-2.5 text-[10px] font-semibold hover:border-cyan-500/40 hover:text-cyan-500 disabled:opacity-50" style={{ borderColor: "var(--solis-border)" }}><FileUp className="h-3.5 w-3.5" />{billLoading ? "Scanning bill…" : "Upload electricity bill"}</button>
-              <button onClick={() => void importBill(undefined, "pesco_1")} disabled={billLoading} className="rounded-lg border px-3 py-2.5 text-[10px] font-semibold solis-muted hover:text-orange-500 disabled:opacity-50" style={{ borderColor: "var(--solis-border)" }}>Try PESCO sample</button>
-              <button onClick={() => void importBill(undefined, "lesco_1")} disabled={billLoading} className="rounded-lg border px-3 py-2.5 text-[10px] font-semibold solis-muted hover:text-orange-500 disabled:opacity-50" style={{ borderColor: "var(--solis-border)" }}>Try LESCO sample</button>
+              <button type="button" onClick={() => fileInput.current?.click()} disabled={billLoading} className="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 text-[10px] font-semibold hover:border-cyan-500/40 hover:text-cyan-500 disabled:cursor-not-allowed disabled:opacity-50" style={{ borderColor: "var(--solis-border)" }}><FileUp className="h-3.5 w-3.5" />{billLoading ? "Scanning bill…" : "Upload electricity bill"}</button>
+              <button type="button" onClick={() => void importBill(undefined, "pesco_1")} disabled={billLoading} className="cursor-pointer rounded-lg border px-3 py-2.5 text-[10px] font-semibold solis-muted hover:text-orange-500 disabled:cursor-not-allowed disabled:opacity-50" style={{ borderColor: "var(--solis-border)" }}>Try PESCO sample</button>
+              <button type="button" onClick={() => void importBill(undefined, "lesco_1")} disabled={billLoading} className="cursor-pointer rounded-lg border px-3 py-2.5 text-[10px] font-semibold solis-muted hover:text-orange-500 disabled:cursor-not-allowed disabled:opacity-50" style={{ borderColor: "var(--solis-border)" }}>Try LESCO sample</button>
             </div>
           </section>
 
           <section aria-labelledby="timelapse-title" className="space-y-4">
             <div className="flex items-center justify-between gap-3"><div><h3 id="timelapse-title" className="text-sm font-bold">2. Run the day</h3><p className="mt-1 text-[10px] solis-muted">48 half-hour steps • 06:00 to 05:30</p></div><div className="flex gap-2">
-              <button onClick={reset} title="Reset day" className="grid h-9 w-9 place-items-center rounded-lg border solis-muted hover:text-orange-500" style={{ borderColor: "var(--solis-border)" }}><RotateCcw className="h-3.5 w-3.5" /></button>
-              <button onClick={() => isPlaying ? setRunning(false) : start()} className="flex items-center gap-2 rounded-lg bg-orange-500 px-4 py-2.5 text-[10px] font-bold text-white hover:bg-orange-400">{isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}{isPlaying ? "Pause" : finished ? "Replay day" : step > 0 ? "Resume day" : "Run day simulation"}</button>
+              <button type="button" onClick={reset} title="Reset day" className="grid h-9 w-9 cursor-pointer place-items-center rounded-lg border solis-muted hover:text-orange-500" style={{ borderColor: "var(--solis-border)" }}><RotateCcw className="h-3.5 w-3.5" /></button>
+              <button type="button" onClick={() => isPlaying ? setRunning(false) : start()} className="flex cursor-pointer items-center gap-2 rounded-lg bg-orange-500 px-4 py-2.5 text-[10px] font-bold text-white hover:bg-orange-400">{isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}{isPlaying ? "Pause" : finished ? "Replay day" : step > 0 ? "Resume day" : "Run day simulation"}</button>
             </div></div>
             <div className="rounded-2xl border p-4 sm:p-5" style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}>
               <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-[9px] font-bold uppercase tracking-widest solis-muted">Simulated local time</p><p className="mt-1 font-mono text-3xl font-black">{clockTime(step)}</p></div><div className="text-right"><p className="text-[9px] solis-muted">{step} / 48 half-hour steps</p><p className="mt-1 text-xs font-bold">{Math.round((step / 48) * 100)}% complete</p></div></div>
