@@ -366,6 +366,7 @@ export default function TryItYourselfPage({
   const [playing, setPlaying] = useState(false);
   const [cursor, setCursor] = useState(0);
   const [horizon, setHorizon] = useState<Horizon>("24h");
+  const [showAllTrades, setShowAllTrades] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState(USER_ID);
   const fileInput = useRef<HTMLInputElement>(null);
   const appliedProfileRef = useRef<string | null>(null);
@@ -387,6 +388,7 @@ export default function TryItYourselfPage({
     cloudy,
     hallucination: false,
     userOffline: mode === "offline",
+    marketOffline: mode === "offline",
     safeMode: false,
   }), [cloudy, mode]);
   const previewDay = useMemo(() => simulateDay(simulationProfile, scenario), [simulationProfile, scenario]);
@@ -419,21 +421,20 @@ export default function TryItYourselfPage({
 
   useEffect(() => {
     if (!playing || pauseRequested) return;
-    const timer = window.setInterval(() => {
-      setCursor(current => Math.min(LAST_STEP, current + 1));
+    const timer = window.setTimeout(() => {
+      const nextCursor = Math.min(LAST_STEP, cursor + 1);
+      setCursor(nextCursor);
+      if (nextCursor >= LAST_STEP) setPlaying(false);
     }, 140);
-    return () => window.clearInterval(timer);
-  }, [playing, pauseRequested]);
-
-  useEffect(() => {
-    if (playing && cursor >= LAST_STEP) setPlaying(false);
-  }, [playing, cursor]);
+    return () => window.clearTimeout(timer);
+  }, [playing, pauseRequested, cursor]);
 
   const clearSimulation = () => {
     setHasRun(false);
     setPlaying(false);
     setCursor(0);
     setHorizon("24h");
+    setShowAllTrades(false);
   };
 
   const updateProfileNumber = (field: NumericProfileField, value: string) => {
@@ -496,16 +497,12 @@ export default function TryItYourselfPage({
     if (!mode || billLoading) return;
     setHasRun(true);
     setHorizon("24h");
+    setShowAllTrades(false);
     setCursor(0);
     setPlaying(true);
   };
 
   const currentStep = displayedDay.steps[Math.min(cursor, LAST_STEP)];
-  const currentMatches = useMemo(
-    () => scoreNeighborAgents(displayedDay, simulationProfile),
-    [displayedDay, simulationProfile]
-  );
-  const selectedMatch = currentMatches.find(match => match.node.id === selectedNodeId);
   const totalPeriodValue = tradeValues?.periods.reduce((sum, period) => sum + period.savingsPkr, 0) ?? 0;
   const maximumPeriodValue = Math.max(1, ...(tradeValues?.periods.map(period => Math.abs(period.savingsPkr)) ?? []));
   const tradeRows = selectedWindow
@@ -525,6 +522,7 @@ export default function TryItYourselfPage({
         };
       })))
     : [];
+  const visibleTradeRows = (showAllTrades ? tradeRows : tradeRows.slice(-20)).slice().reverse();
   const agentDecisions = selectedWindow
     ? selectedWindow.dayResults.flatMap(day => day.steps.flatMap(step => step.decisions
       .filter(decision => decision.nodeId === USER_ID || (decision.agent === "GUARDIAN" && decision.tone === "warn"))
@@ -690,7 +688,7 @@ export default function TryItYourselfPage({
               </div>
               <div className="flex flex-wrap gap-2">
                 {hasRun && (
-                  <button type="button" onClick={() => { setCursor(0); setPlaying(false); setHorizon("24h"); }} className="grid h-10 w-10 cursor-pointer place-items-center rounded-lg border solis-muted transition hover:text-orange-500" aria-label="Reset simulation" style={{ borderColor: "var(--solis-border)" }}>
+                  <button type="button" onClick={() => { setCursor(0); setPlaying(false); setHorizon("24h"); setShowAllTrades(false); }} className="grid h-10 w-10 cursor-pointer place-items-center rounded-lg border solis-muted transition hover:text-orange-500" aria-label="Reset simulation" style={{ borderColor: "var(--solis-border)" }}>
                     <RotateCcw className="h-4 w-4" />
                   </button>
                 )}
@@ -732,8 +730,8 @@ export default function TryItYourselfPage({
                         <h4 className="mt-1 text-base font-black">{horizon === "24h" ? "Your 24-hour result" : "Your 7-day projection"}</h4>
                       </div>
                       <div className="inline-flex rounded-xl border p-1" style={{ borderColor: "var(--solis-border)", background: "var(--solis-canvas)" }}>
-                        <button type="button" aria-pressed={horizon === "24h"} onClick={() => setHorizon("24h")} className={`cursor-pointer rounded-lg px-3 py-2 text-[9px] font-bold ${horizon === "24h" ? "bg-orange-500 text-white" : "solis-muted"}`}>24 hours</button>
-                        <button type="button" aria-pressed={horizon === "7d"} onClick={() => setHorizon("7d")} className={`cursor-pointer rounded-lg px-3 py-2 text-[9px] font-bold ${horizon === "7d" ? "bg-orange-500 text-white" : "solis-muted"}`}>7 days</button>
+                        <button type="button" aria-pressed={horizon === "24h"} onClick={() => { setHorizon("24h"); setShowAllTrades(false); }} className={`cursor-pointer rounded-lg px-3 py-2 text-[9px] font-bold ${horizon === "24h" ? "bg-orange-500 text-white" : "solis-muted"}`}>24 hours</button>
+                        <button type="button" aria-pressed={horizon === "7d"} onClick={() => { setHorizon("7d"); setShowAllTrades(false); }} className={`cursor-pointer rounded-lg px-3 py-2 text-[9px] font-bold ${horizon === "7d" ? "bg-orange-500 text-white" : "solis-muted"}`}>7 days</button>
                       </div>
                     </div>
 
@@ -814,9 +812,18 @@ export default function TryItYourselfPage({
                         <div className="flex items-center justify-between gap-3">
                           <div>
                             <h5 className="text-[11px] font-bold">Your settled trade ledger</h5>
-                            <p className="mt-1 text-[8px] solis-muted">Simulated trades for the selected window • newest first</p>
+                            <p className="mt-1 text-[8px] solis-muted">
+                              Simulated trades • {showAllTrades || tradeRows.length <= 20 ? `${tradeRows.length} shown` : `newest 20 of ${tradeRows.length}`}
+                            </p>
                           </div>
-                          <ArrowLeftRight className="h-4 w-4 text-orange-500" />
+                          <div className="flex items-center gap-2">
+                            {tradeRows.length > 20 && (
+                              <button type="button" onClick={() => setShowAllTrades(current => !current)} className="cursor-pointer rounded-lg border px-2 py-1 text-[8px] font-semibold hover:text-orange-500" style={{ borderColor: "var(--solis-border)" }}>
+                                {showAllTrades ? "Show fewer" : `Show all ${tradeRows.length}`}
+                              </button>
+                            )}
+                            <ArrowLeftRight className="h-4 w-4 text-orange-500" />
+                          </div>
                         </div>
                         {tradeRows.length ? (
                           <div className="mt-3 max-h-64 overflow-auto">
@@ -825,7 +832,7 @@ export default function TryItYourselfPage({
                                 <tr><th className="pb-2 font-medium">Time</th><th className="pb-2 font-medium">Peer</th><th className="pb-2 font-medium">Action</th><th className="pb-2 text-right font-medium">Units</th><th className="pb-2 text-right font-medium">Cashflow</th></tr>
                               </thead>
                               <tbody>
-                                {tradeRows.slice().reverse().map((trade, index) => (
+                                {visibleTradeRows.map((trade, index) => (
                                   <tr key={`${trade.time}-${trade.peerName}-${index}`} className="border-t" style={{ borderColor: "var(--solis-border)" }}>
                                     <td className="py-2 font-mono">{trade.time}</td>
                                     <td className="py-2">{trade.peerName}</td>

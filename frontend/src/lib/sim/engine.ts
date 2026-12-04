@@ -76,11 +76,12 @@ export interface Scenario {
   cloudy: boolean;
   hallucination: boolean;
   userOffline: boolean;
+  marketOffline?: boolean;
   /** Failsafe: user's agent is disabled and the house uses plain net-metering. */
   safeMode: boolean;
 }
 
-export const DEFAULT_SCENARIO: Scenario = { cloudy: false, hallucination: false, userOffline: false, safeMode: false };
+export const DEFAULT_SCENARIO: Scenario = { cloudy: false, hallucination: false, userOffline: false, marketOffline: false, safeMode: false };
 
 export interface NodeStep {
   gen: number;
@@ -140,7 +141,7 @@ export interface DayResult {
 export const USER_ID = "you";
 
 export function buildNodes(profile: UserProfile, scenario: Scenario): NodeSpec[] {
-  return [
+  const nodes: NodeSpec[] = [
     {
       id: USER_ID, name: profile.name, owner: "You", kind: profile.systemKw > 0 ? "prosumer" : "consumer",
       systemKw: profile.systemKw, batteryKwh: profile.batteryKwh, dailyProductionKwh: profile.dailyProductionKwh,
@@ -155,6 +156,7 @@ export function buildNodes(profile: UserProfile, scenario: Scenario): NodeSpec[]
     { id: "shop4b", name: "Plaza Shop 4-B", owner: "Workshop", kind: "commercial", systemKw: 0, batteryKwh: 0, dailyProductionKwh: 0, dailyConsumptionKwh: 34, minBatteryPct: 0, maxBuyPricePkr: 45, loadShape: "shop", online: [[0, 24]] },
     { id: "masjid", name: "Jamia Masjid", owner: "Community", kind: "community", systemKw: 0, batteryKwh: 0, dailyProductionKwh: 0, dailyConsumptionKwh: 12, minBatteryPct: 0, maxBuyPricePkr: 42, loadShape: "masjid", online: [[0, 24]] },
   ];
+  return scenario.marketOffline ? nodes.map(node => ({ ...node, online: [] })) : nodes;
 }
 
 export const fmtTime = (step: number) => {

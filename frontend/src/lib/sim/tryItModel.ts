@@ -107,7 +107,13 @@ function sumSocietyTotals(dayResults: readonly DayResult[]): SocietyTotals {
 }
 
 function createScenario(mode: SimulationMode, cloudy: boolean, safeMode: boolean): Scenario {
-  return { cloudy, hallucination: false, userOffline: mode === "offline", safeMode };
+  return {
+    cloudy,
+    hallucination: false,
+    userOffline: mode === "offline",
+    marketOffline: mode === "offline",
+    safeMode,
+  };
 }
 
 function runWindow(
