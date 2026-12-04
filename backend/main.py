@@ -49,8 +49,12 @@ from schemas import (  # noqa: E402
     SimTickRequest,
     SimTickResponse,
     VoiceCommandResponse,
+    WeatherLocation,
+    WeatherResponse,
     build_initial_firebase_state,
 )
+import weather_service  # noqa: E402
+from solar_weather import get_current_weather  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -140,7 +144,13 @@ def health() -> HealthResponse:
 
 
 @app.get("/api/weather")
-def get_weather(city: Optional[str] = None) -> Dict[str, Any]:
+def get_weather(
+    city: Optional[str] = None,
+    location: Optional[WeatherLocation] = None,
+) -> Dict[str, Any]:
+    if location is not None:
+        return WeatherResponse.model_validate(get_current_weather(location)).model_dump()
+
     target_city = city if city is not None else weather_service.get_default_city()
     try:
         return weather_service.get_city_forecast_summary(target_city)
@@ -190,11 +200,6 @@ def sim_location(payload: LocationRequest) -> LocationResponse:
             weather=WeatherSnapshot.model_validate(weather_snap),
             house_a_solar_kw=solar_kw,
         )
-
-
-@app.get("/api/weather", response_model=WeatherResponse)
-def current_weather(location: WeatherLocation = "Swabi") -> WeatherResponse:
-    return WeatherResponse.model_validate(get_current_weather(location))
 
 
 @app.post("/api/sim/reset", response_model=SimResetResponse, response_model_by_alias=True)

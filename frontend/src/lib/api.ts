@@ -8,6 +8,8 @@ import type {
   SimResetResponse,
   SimTickResponse,
   VoiceCommandResponse,
+  WeatherLocation,
+  WeatherResponse,
 } from "@/types/grid";
 
 const API_BASE_URL =
@@ -32,6 +34,24 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function checkHealth(): Promise<HealthResponse> {
   return requestJson<HealthResponse>("/health", { method: "GET" });
+}
+
+export function getCurrentWeather(location: WeatherLocation): Promise<WeatherResponse> {
+  const params = new URLSearchParams({ location });
+  return requestJson<WeatherResponse>(`/api/weather?${params.toString()}`, {
+    method: "GET",
+  });
+}
+
+export function setLocation(
+  city: CityId,
+  useLiveWeather: boolean,
+): Promise<LocationResponse> {
+  return requestJson<LocationResponse>("/api/sim/location", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ city, use_live_weather: useLiveWeather }),
+  });
 }
 
 export function resetSim(): Promise<SimResetResponse> {

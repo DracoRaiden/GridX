@@ -17,6 +17,7 @@ TRANSFORMER_CAP_PCT: float = 80.0
 GridStatus = Literal["NORMAL", "WARNING", "CRITICAL", "THROTTLED", "ISOLATED"]
 ActiveScenario = Literal["NONE", "CLOUD_DROP", "PEAK_SPIKE", "KUNDA_THEFT", "MASJID_MODE"]
 ScenarioType = Literal["CLOUD_DROP", "PEAK_SPIKE", "KUNDA_THEFT", "MASJID_MODE", "CLEAR"]
+WeatherLocation = Literal["Swabi", "Peshawar", "Lahore", "Islamabad"]
 
 
 class KundaAlert(BaseModel):
